@@ -5,11 +5,16 @@ import { impressao } from '../dominio/impressao.ts';
 import { novoLancamento, type Contexto } from '../dominio/lancamento.ts';
 import { diaNoMes, somarMeses } from '../dominio/mes.ts';
 import type { Categoria, Conta, Lancamento, Serie, TipoConta } from '../dominio/tipos.ts';
-import { corrigirAcentos, lerCsv, type Importado } from './minhas-financas.ts';
+import { corrigirAcentos, lerCsv, type Importado, type Tipadas } from './minhas-financas.ts';
 
 const ehDespesas = (t: string) => /^﻿?"?Descri/.test(t);
+/** Sem cabeçalho, quem diz o que o arquivo é são as compras de cartão (só existem em despesas) ou o nome dele. */
+function tipoDoArquivo(texto: string, nome = ''): 'extrato' | keyof Tipadas {
+  if (lerCsv(texto).some((l) => l.length === 12 && l[9]) || /despesa/i.test(nome)) return 'despesa';
+  return /receita/i.test(nome) ? 'receita' : 'extrato';
+}
 /** Vários meses de uma vez. Se dois arquivos trazem a mesma linha, ela conta uma vez só. */
-export function juntarArquivos(textos: string[]): { extrato: string | null; despesas: string | null } {
+export function juntarArquivos(textos: string[], nomes: string[] = []): { extrato: string | null; despesas: string | null; tipadas: Tipadas } {
   const unir = (arquivos: string[], cabecalho: boolean) => {
     if (!arquivos.length) return null;
     const total = new Map<string, number>(), escrever = (l: string[]) => l.map((c) => `"${c.replaceAll('"', '""')}"`).join(',');
@@ -22,7 +27,8 @@ export function juntarArquivos(textos: string[]): { extrato: string | null; desp
     }
     return [...(cabecalho ? [topo] : []), ...[...total].flatMap(([l, n]) => Array<string>(n).fill(l))].join('\n');
   };
-  return { extrato: unir(textos.filter((t) => !ehDespesas(t)), false), despesas: unir(textos.filter(ehDespesas), true) };
+  const tipos = textos.map((t, i) => (ehDespesas(t) ? 'completo' : tipoDoArquivo(t, nomes[i]))), so = (tipo: string) => unir(textos.filter((_, i) => tipos[i] === tipo), tipo === 'completo');
+  return { extrato: so('extrato'), despesas: so('completo'), tipadas: { despesa: so('despesa'), receita: so('receita') } };
 }
 
 export type Item = Importado & { chave: string };
@@ -33,13 +39,19 @@ export function marcar(itens: Importado[]): Item[] {
   return itens.map((i) => { const t = textoDa(i), n = (vistos.get(t) ?? 0) + 1; vistos.set(t, n); return { ...i, chave: impressao(`${t}|${n}`) }; });
 }
 
-/** Completa as parcelas que ainda vão vencer e não vieram no arquivo. */
-export function parcelasQueFaltam(itens: Importado[]): Importado[] {
+/**
+ * Completa as parcelas que ainda vão vencer e não vieram no arquivo. Se o arquivo (`todos`) traz as despesas do mês em que
+ * a próxima venceria e ela não está lá, a compra foi quitada ou cancelada: para ali.
+ */
+export function parcelasQueFaltam(itens: Importado[], todos = itens): Importado[] {
+  const cobertos = new Set(todos.filter((i) => i.tipo === 'despesa').map((i) => i.vence_em.slice(0, 7)));
   const grupos = new Map<string, Importado[]>();
   for (const i of itens) if (i.parcela && i.parcelas && !i.divisao) { const k = `${i.conta}|${i.descricao}|${i.parcelas}|${i.lancado_em}`; grupos.set(k, [...(grupos.get(k) ?? []), i]); }
   return [...grupos.values()].flatMap((g) => {
     const ultima = g.reduce((a, b) => (a.parcela! > b.parcela! ? a : b)), dia = Number(ultima.vence_em.slice(8));
-    return Array.from({ length: ultima.parcelas! - ultima.parcela! }, (_, n): Importado => ({ ...ultima, parcela: ultima.parcela! + n + 1, vence_em: diaNoMes(somarMeses(ultima.vence_em.slice(0, 7), n + 1), dia), efetivado_em: null, confirmar: false }));
+    const faltam = Array.from({ length: ultima.parcelas! - ultima.parcela! }, (_, n): Importado => ({ ...ultima, parcela: ultima.parcela! + n + 1, vence_em: diaNoMes(somarMeses(ultima.vence_em.slice(0, 7), n + 1), dia), efetivado_em: null, confirmar: false }));
+    const fim = ultima.tipo === 'despesa' ? faltam.findIndex((i) => cobertos.has(i.vence_em.slice(0, 7))) : -1;
+    return fim < 0 ? faltam : faltam.slice(0, fim);
   });
 }
 
@@ -50,14 +62,31 @@ export function tipoProvavel(nome: string): TipoConta {
   return /carteira|dinheiro|especie/.test(n) ? 'dinheiro' : /poupanca|reserva|cofrinho|caixinha/.test(n) ? 'poupanca' : /\bva\b|\bvr\b|vale|alimentacao|refeicao|beneficio|flash|alelo|sodexo|pluxee|ticket|caju|swile/.test(n) ? 'beneficio' : /invest|corretora|tesouro|cdb/.test(n) ? 'investimento' : 'corrente';
 }
 
-/** O que já está no app: pela impressão digital, ou porque parece igual (mesma conta, valor e vencimento). */
-export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome: string) => string | null): Map<string, 'repetido' | 'parecido'> {
-  const chaves = new Set(existentes.map((l) => l.origem_chave?.split('.')[0]).filter(Boolean)), iguais = new Map<string, number>(), r = new Map<string, 'repetido' | 'parecido'>();
-  for (const l of existentes) if (!l.origem_chave) { const k = `${l.conta_id}|${Math.abs(l.valor)}|${l.vence_em}`; iguais.set(k, (iguais.get(k) ?? 0) + 1); }
+export type Situacao = 'repetido' | 'parecido' | 'fatura';
+/**
+ * O que já está no app: pela impressão digital, ou porque parece igual (mesma conta, valor e vencimento).
+ * O que veio de outra importação só parece igual se a descrição também bater: o extrato e o relatório de despesas
+ * trazem a mesma fatura com datas de lançamento diferentes, e aí a impressão muda.
+ * 'fatura' é a compra de um cartão cuja fatura daquele mês já entrou como uma despesa só.
+ */
+export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome: string) => string | null): Map<string, Situacao> {
+  const chaves = new Set(existentes.map((l) => l.origem_chave?.split('.')[0]).filter(Boolean)), iguais = new Map<string, number>(), r = new Map<string, Situacao>();
+  const doCartao = (conta: string | null, cartao: string, vence_em: string) => `${conta}|${plano(cartao)}|${vence_em.slice(0, 7)}`, saidas = existentes.filter((l) => l.tipo === 'despesa');
+  const faturas = new Set(saidas.map((l) => doCartao(l.conta_id, l.descricao, l.vence_em))), compras = new Set(saidas.flatMap((l) => l.etiquetas.map((e) => doCartao(l.conta_id, e, l.vence_em))));
+  const daqui = new Set(itens.map((i) => i.chave)), igual = (conta: string | null, valor: number, vence_em: string, descricao = '') => `${conta}|${Math.abs(valor)}|${vence_em}|${plano(descricao)}`;
+  for (const l of existentes) {
+    const chave = l.origem_chave?.split('.')[0];
+    if (chave && daqui.has(chave)) continue; // já tem o seu par neste arquivo
+    const k = igual(l.conta_id, l.valor, l.vence_em, l.importacao_id ? l.descricao : '');
+    iguais.set(k, (iguais.get(k) ?? 0) + 1);
+  }
   for (const i of itens) {
     if (chaves.has(i.chave)) { r.set(i.chave, 'repetido'); continue; }
-    const id = contaDe(i.conta), k = `${id}|${Math.abs(i.valor)}|${i.vence_em}`, n = iguais.get(k) ?? 0;
-    if (id && n > 0) { r.set(i.chave, 'parecido'); iguais.set(k, n - 1); }
+    const cartao = i.cartao && doCartao(contaDe(i.conta), i.cartao, i.vence_em);
+    if (cartao && i.tipo === 'despesa' && faturas.has(cartao)) { r.set(i.chave, 'fatura'); continue; }
+    if (cartao && i.tipo === 'pagamento_fatura' && compras.has(cartao)) { r.set(i.chave, 'parecido'); continue; }
+    const id = contaDe(i.conta), k = [igual(id, i.valor, i.vence_em), igual(id, i.valor, i.vence_em, i.descricao)].find((x) => (iguais.get(x) ?? 0) > 0);
+    if (id && k) { r.set(i.chave, 'parecido'); iguais.set(k, iguais.get(k)! - 1); }
   }
   return r;
 }
@@ -89,7 +118,7 @@ export function montar(itens: Item[], o: { espacoId: string; ctx: Contexto; impo
   };
   const ctx: Contexto = { ...o.ctx, origem: 'importacao' }, serieDe = new Map<string, string>(), ultimas = new Map<string, { i: Item; l: Lancamento }>();
   const simples = (i: Importado, chave: string, extra: Partial<Lancamento> = {}): Lancamento => {
-    // O arquivo não traz as compras do cartão, então a fatura paga entra como uma despesa só.
+    // O relatório com cabeçalho não traz as compras do cartão: nele, a fatura paga entra como uma despesa só.
     const tipo = i.tipo === 'receita' ? 'receita' : 'despesa', c = conta(i.conta), valor = tipo === 'receita' ? Math.abs(i.valor) : i.valor > 0 && i.tipo === 'indefinido' ? -i.valor : i.valor;
     return novoLancamento(c, ctx, { tipo, descricao: i.descricao.slice(0, 200), valor, categoria_id: i.tipo === 'pagamento_fatura' && !i.categoria ? categoria('despesa', 'Fatura de cartão') : categoria(tipo, i.categoria, i.subcategoria), lancado_em: i.lancado_em, vence_em: i.vence_em, efetivado_em: i.efetivado_em, observacoes: i.observacoes ?? null, etiquetas: i.etiquetas.map((e) => e.replace(/^#/, '').slice(0, 40)).slice(0, 20), parcela: i.parcela ?? null, parcelas: i.parcelas ?? null, origem_chave: chave, importacao_id: o.importacaoId, ...extra });
   };

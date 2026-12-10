@@ -2,6 +2,8 @@
 //
 // O "Extrato geral" não tem cabeçalho nem diz se a linha é entrada ou saída. Quando há também o
 // relatório de "Despesas" do mesmo mês, dá para deduzir: o que está nos dois é despesa.
+//
+// Há um segundo modelo sem cabeçalho, com 12 colunas. Ele traz as compras do cartão uma a uma, e não a fatura paga.
 import { centavos, dataIso } from '../dominio/lancamento.ts';
 import type { TipoLancamento } from '../dominio/tipos.ts';
 
@@ -13,7 +15,7 @@ export type Importado = {
   valor: number; // centavos, com sinal (indefinido fica positivo)
   conta: string;
   conta_destino?: string;
-  cartao?: string;
+  cartao?: string; // em 'pagamento_fatura', o cartão pago; em 'despesa', o cartão em que a compra foi feita
   categoria?: string;
   subcategoria?: string;
   lancado_em: string;
@@ -97,35 +99,53 @@ export function lerDespesas(texto: string): Importado[] {
   });
 }
 
-function lerExtrato(texto: string): Importado[] {
+/** Arquivos sem cabeçalho que já se sabe o que são, pelo nome ou por terem compras de cartão. */
+export type Tipadas = { despesa?: string | null; receita?: string | null };
+
+/** Linhas sem cabeçalho. As 11 primeiras colunas são iguais nos dois modelos; a 12ª é o nome original, que não é usado. */
+function lerLinhas(texto: string, tipo: 'indefinido' | keyof Tipadas = 'indefinido'): Importado[] {
+  const onde = { indefinido: 'Extrato', despesa: 'Despesas', receita: 'Receitas' }[tipo];
   return lerCsv(corrigirAcentos(texto.replace(/^\uFEFF/, ''))).map((l, n) => {
-    if (l.length !== 11) throw new Error(`Extrato, linha ${n + 1}: esperava 11 colunas, veio ${l.length}`);
+    if (l.length !== 11 && l.length !== 12) throw new Error(`${onde}, linha ${n + 1}: esperava 11 ou 12 colunas, veio ${l.length}`);
     try {
       const [origem, destino] = l[7]!.split('➞').map((s) => s.trim());
-      const valor = centavos(l[1]!);
+      const valor = centavos(l[1]!), cartao = l.length === 12 ? limpo(l[9]) : undefined;
       return {
-        tipo: destino ? 'transferencia' : 'indefinido', confirmar: !destino,
+        tipo: destino ? 'transferencia' : tipo, confirmar: !destino && tipo === 'indefinido',
         ...separarParcela(limpo(l[0]) ?? 'Sem descrição'),
-        valor: destino ? -valor : valor, conta: origem || 'Sem conta', conta_destino: destino,
+        // Nas despesas, valor negativo no arquivo é estorno: entra positivo e abate a despesa.
+        valor: destino || tipo === 'despesa' ? -valor : valor, conta: origem || 'Sem conta', conta_destino: destino, cartao,
         categoria: limpo(l[5]), subcategoria: limpo(l[6]), recorrencia: /^fixa\b/i.test(l[5] ?? '') ? 'fixa' : undefined,
         lancado_em: dataIso(l[2]!), vence_em: dataIso(l[3]!), efetivado_em: l[4] ? dataIso(l[4]) : null,
-        observacoes: limpo(l[10]), etiquetas: [],
+        observacoes: limpo(l[10]), etiquetas: cartao ? [cartao] : [],
       };
-    } catch (e) { throw new Error(`Extrato, linha ${n + 1}: ${(e as Error).message}`); }
+    } catch (e) { throw new Error(`${onde}, linha ${n + 1}: ${(e as Error).message}`); }
   });
 }
 
-/** Junta os dois arquivos sem duplicar. O relatório de despesas manda, porque tem mais detalhes. */
-export function combinar(extrato: string | null, despesas: string | null): Importado[] {
-  const saidas = despesas ? lerDespesas(despesas) : [];
+/** Junta os arquivos sem duplicar. O relatório de despesas com cabeçalho manda, porque tem mais detalhes. */
+export function combinar(extrato: string | null, despesas: string | null, tipadas: Tipadas = {}): Importado[] {
+  const certas = (['despesa', 'receita'] as const).flatMap((t) => (tipadas[t] ? lerLinhas(tipadas[t], t) : []));
+  // Com as compras do cartão uma a uma, a fatura paga seria a mesma despesa de novo.
+  const fatura = (conta: string, cartao: string, vence_em: string) => `${conta}|${cartao}|${vence_em.slice(0, 7)}`;
+  const detalhadas = new Set(certas.filter((i) => i.cartao).map((i) => fatura(i.conta, i.cartao!, i.vence_em)));
+  const saidas = (despesas ? lerDespesas(despesas) : []).filter((d) => !d.cartao || !detalhadas.has(fatura(d.conta, d.cartao, d.vence_em)));
   const livres = new Set(saidas);
-  const meses = new Set(saidas.map((d) => d.vence_em.slice(0, 7)));
+  const meses = new Set([...saidas, ...certas.filter((i) => i.tipo === 'despesa')].map((d) => d.vence_em.slice(0, 7)));
   const final: Importado[] = [];
 
   const mesmo = (d: Importado, e: Importado) => d.descricao === e.descricao && d.conta === e.conta && d.vence_em === e.vence_em
     && d.parcela === e.parcela && d.efetivado_em === e.efetivado_em;
 
-  const linhas = extrato ? lerExtrato(extrato) : [];
+  // O que o extrato repete de um arquivo que já diz o tipo não entra de novo.
+  const semPar = new Set(certas);
+  const doExtrato = (extrato ? lerLinhas(extrato) : []).filter((e) => {
+    if (e.tipo === 'transferencia') return true;
+    if (detalhadas.has(fatura(e.conta, e.descricao, e.vence_em))) return false;
+    const par = [...semPar].find((c) => mesmo(c, e) && Math.abs(c.valor) === Math.abs(e.valor));
+    return !par || !semPar.delete(par);
+  });
+  const linhas = [...certas, ...doExtrato];
   const pendentes: Importado[] = [];
   // Primeiro os pares exatos, para a busca por compra dividida não consumir linha de outra compra.
   for (const e of linhas) {
@@ -135,10 +155,10 @@ export function combinar(extrato: string | null, despesas: string | null): Impor
   }
   for (const e of pendentes) {
     const partes = [...livres].filter((d) => mesmo(d, e) && d.lancado_em === e.lancado_em);
-    if (partes.length > 1 && partes.reduce((s, d) => s + d.valor, 0) === -e.valor) {
+    if (partes.length > 1 && partes.reduce((s, d) => s + d.valor, 0) === -Math.abs(e.valor)) {
       partes.forEach((p) => livres.delete(p));
-      final.push({ ...e, tipo: 'despesa', confirmar: false, valor: -e.valor, categoria: undefined, subcategoria: undefined, divisao: partes });
-    } else if (meses.has(e.vence_em.slice(0, 7))) {
+      final.push({ ...e, tipo: 'despesa', confirmar: false, valor: -Math.abs(e.valor), categoria: undefined, subcategoria: undefined, divisao: partes });
+    } else if (e.tipo === 'indefinido' && meses.has(e.vence_em.slice(0, 7))) {
       final.push({ ...e, tipo: 'receita' }); // mês coberto pelas despesas e a linha não está lá
     } else final.push(e);
   }

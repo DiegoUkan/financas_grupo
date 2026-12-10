@@ -1,17 +1,16 @@
 // npm run importar:conferir -- extrato.csv despesas.csv
 // Só lê e mostra o resumo. Não grava nada e não envia nada para lugar nenhum.
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { reais } from '../dominio/lancamento.ts';
 import { combinar, type Importado } from './minhas-financas.ts';
+import { juntarArquivos } from './preparar.ts';
 
-let extrato: string | null = null, despesas: string | null = null;
-for (const arquivo of process.argv.slice(2)) {
-  const texto = readFileSync(arquivo, 'utf8');
-  if (/^\uFEFF?Descri/.test(texto)) despesas = texto; else extrato = texto;
-}
-if (!extrato && !despesas) { console.error('Informe os arquivos CSV.'); process.exit(1); }
+const arquivos = process.argv.slice(2);
+if (!arquivos.length) { console.error('Informe os arquivos CSV.'); process.exit(1); }
 
-const itens = combinar(extrato, despesas);
+const { extrato, despesas, tipadas } = juntarArquivos(arquivos.map((a) => readFileSync(a, 'utf8')), arquivos.map((a) => path.basename(a)));
+const itens = combinar(extrato, despesas, tipadas);
 const linha = (i: Importado) => `  ${i.vence_em}  ${reais(i.valor).padStart(14)}  ${i.descricao}${i.parcelas ? ` ${i.parcela}/${i.parcelas}` : ''}  [${i.conta}${i.conta_destino ? ` → ${i.conta_destino}` : ''}]`;
 console.log(`${itens.length} lançamentos`);
 for (const tipo of ['receita', 'despesa', 'pagamento_fatura', 'transferencia', 'indefinido'] as const) {

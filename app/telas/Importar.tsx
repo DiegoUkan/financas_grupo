@@ -2,7 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useRef, useState, type DragEvent } from 'react';
 import { Link } from 'react-router';
 import { toast } from 'sonner';
-import { diaCurto } from '../../dominio/mes.ts';
+import { diaCurto, nomeDoMes } from '../../dominio/mes.ts';
 import { TIPOS_CONTA, type Importacao, type Lancamento, type TipoConta } from '../../dominio/tipos.ts';
 import { combinar } from '../../importacao/minhas-financas.ts';
 import { acharConta, conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, tipoProvavel, type Destino, type Item } from '../../importacao/preparar.ts';
@@ -36,9 +36,11 @@ export function Importar() {
     try {
       const csv = arquivos.filter((a) => /\.csv$/i.test(a.name));
       if (!csv.length) throw new Error('Escolha arquivos CSV exportados do Minhas Finanças.');
-      const { extrato, despesas } = juntarArquivos(await Promise.all(csv.map((a) => a.text()))), lidos = marcar(combinar(extrato, despesas).filter((i) => i.valor !== 0));
+      const { extrato, despesas, tipadas } = juntarArquivos(await Promise.all(csv.map((a) => a.text())), csv.map((a) => a.name)), lidos = marcar(combinar(extrato, despesas, tipadas).filter((i) => i.valor !== 0));
       if (!lidos.length) throw new Error('Nenhum lançamento encontrado nesses arquivos.');
-      const datas = lidos.map((i) => i.lancado_em).sort(), ls = await s.lancamentos(espaco.id, { de: datas[0]!, ate: datas.at(-1)!, por: 'lancado_em' });
+      // Procura pelas duas datas: a mesma fatura pode ter sido lançada em outro dia, fora do período deste arquivo.
+      const buscar = (por: 'lancado_em' | 'caixa_em', datas: string[]) => { datas.sort(); return s.lancamentos(espaco.id, { de: datas[0]!, ate: datas.at(-1)!, por }); };
+      const ls = [...new Map((await Promise.all([buscar('lancado_em', lidos.map((i) => i.lancado_em)), buscar('caixa_em', lidos.map((i) => i.efetivado_em ?? i.vence_em))])).flat().map((l) => [l.id, l])).values()];
       const contasDoArquivo = [...new Set(lidos.flatMap((i) => [i.conta, ...(i.conta_destino ? [i.conta_destino] : [])]))];
       setNomes(csv.map((a) => a.name)); setItens(lidos); setExistentes(ls); setTipos({}); setFora(new Set());
       setDestinos(Object.fromEntries(contasDoArquivo.map((n) => { const c = acharConta(n, contas); return [n, c ? { id: c.id } : { nova: tipoProvavel(n), saldoHoje: null }]; })));
@@ -47,22 +49,25 @@ export function Importar() {
   }
   const soltar = (e: DragEvent) => { e.preventDefault(); setSobre(false); void ler([...e.dataTransfer.files]); };
 
-  const extras = useMemo(() => (completar ? parcelasQueFaltam(itens) : []), [itens, completar]);
   const situacao = useMemo(() => conferir(itens, existentes, (n) => { const d = destinos[n]; return d && 'id' in d ? d.id : null; }), [itens, existentes, destinos]);
-  const entra = (i: Item) => situacao.get(i.chave) !== 'repetido' && (situacao.get(i.chave) === 'parecido' ? fora.has(`+${i.chave}`) : !fora.has(i.chave));
-  const alternar = (i: Item) => setFora((f) => { const n = new Set(f), k = situacao.get(i.chave) === 'parecido' ? `+${i.chave}` : i.chave; if (!n.delete(k)) n.add(k); return n; });
-  const tipoDe = (i: Item) => tipos[i.chave] ?? (i.tipo === 'indefinido' ? null : i.tipo), vao = itens.filter(entra), duvidas = itens.filter((i) => i.confirmar || situacao.get(i.chave) === 'parecido'), semTipo = vao.filter((i) => tipoDe(i) === null).length, repetidos = itens.filter((i) => situacao.get(i.chave) === 'repetido').length, novasParcelas = extras.filter((x) => vao.some((i) => i.descricao === x.descricao && i.conta === x.conta && i.parcelas === x.parcelas)).length;
-  const soma = (t: string) => vao.filter((i) => tipoDe(i) === t).reduce((x, i) => x + Math.abs(i.valor), 0);
+  // Repetido nunca entra. Parecido e compra de fatura que já está aqui só entram se a pessoa marcar.
+  const entra = (i: Item) => situacao.get(i.chave) !== 'repetido' && (situacao.has(i.chave) ? fora.has(`+${i.chave}`) : !fora.has(i.chave));
+  const alternar = (i: Item) => setFora((f) => { const n = new Set(f), k = situacao.has(i.chave) ? `+${i.chave}` : i.chave; if (!n.delete(k)) n.add(k); return n; });
+  const tipoDe = (i: Item) => tipos[i.chave] ?? (i.tipo === 'indefinido' ? null : i.tipo), vao = itens.filter(entra), duvidas = itens.filter((i) => i.confirmar || situacao.get(i.chave) === 'parecido'), semTipo = vao.filter((i) => tipoDe(i) === null).length, repetidos = itens.filter((i) => situacao.get(i.chave) === 'repetido').length, naFatura = itens.filter((i) => situacao.get(i.chave) === 'fatura');
+  // Estorno é despesa com valor positivo: mantém o sinal e abate o total.
+  const vencimentos = itens.map((i) => i.vence_em).sort();
+  const valorDe = (i: Item) => (tipoDe(i) === 'despesa' && i.tipo !== 'despesa' ? -Math.abs(i.valor) : tipoDe(i) === 'despesa' || tipoDe(i) === 'pagamento_fatura' ? i.valor : Math.abs(i.valor));
+  const soma = (t: string) => Math.abs(vao.filter((i) => tipoDe(i) === t).reduce((x, i) => x + valorDe(i), 0));
+  const pronto = (i: Item): Item => { const t = tipoDe(i); return !t || t === i.tipo ? i : { ...i, tipo: t, valor: t === 'despesa' ? -Math.abs(i.valor) : Math.abs(i.valor) }; };
+  // As parcelas futuras usam a mesma impressão que teriam se viessem em outro arquivo: importar depois não duplica.
+  const chaves = new Set([...existentes.map((l) => l.origem_chave), ...itens.map((i) => i.chave)]), extras = !completar ? [] : marcar(parcelasQueFaltam(itens.filter((i) => entra(i) || situacao.get(i.chave) === 'fatura').map(pronto), itens)).filter((i) => !chaves.has(i.chave));
 
   async function importar() {
     if (semTipo) { setAba('duvidas'); setErro(new Error(`Diga se ${semTipo === 1 ? 'o lançamento marcado é receita ou despesa' : `os ${semTipo} lançamentos marcados são receita ou despesa`}.`)); return; }
     setErro(null); setPasso('gravando'); setFeito(0);
     const importacaoId = novoId();
     try {
-      const prontos = vao.map((i): Item => { const t = tipoDe(i)!; return t === i.tipo ? i : { ...i, tipo: t, valor: t === 'despesa' ? -Math.abs(i.valor) : Math.abs(i.valor) }; });
-      // As parcelas futuras usam a mesma impressão que teriam se viessem em outro arquivo: importar depois não duplica.
-      const mais = completar ? marcar(parcelasQueFaltam(prontos)) : [], chaves = new Set([...existentes.map((l) => l.origem_chave), ...itens.map((i) => i.chave)]);
-      const p = montar([...prontos, ...mais.filter((i) => !chaves.has(i.chave))], { espacoId: espaco.id, ctx, importacaoId, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
+      const p = montar([...vao.map(pronto), ...extras], { espacoId: espaco.id, ctx, importacaoId, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
       const registro: Importacao = { id: importacaoId, espaco_id: espaco.id, dono_id: ctx.pessoaId, arquivo: nomes.join(', ').slice(0, 200), criados: 0, repetidos, situacao: 'em_andamento' }, base = [criar('importacoes', registro), ...p.contas.map((c) => criar('contas', c)), ...p.categorias.map((c) => criar('categorias', c)), ...p.series.map((x) => criar('series', x))];
       for (let i = 0; i < base.length; i += POR_GRAVACAO) await gravar(base.slice(i, i + POR_GRAVACAO));
       const lotes = emLotes(p.grupos, POR_GRAVACAO), total = p.grupos.flat().length;
@@ -90,7 +95,7 @@ export function Importar() {
     return (
       <li className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-linha/70 py-2.5 last:border-0', !ligado && 'opacity-60')}>
         <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3"><input type="checkbox" checked={ligado} disabled={st === 'repetido'} onChange={() => alternar(i)} className="size-5 shrink-0 accent-azul-botao" /><span className="min-w-0"><span className="block truncate">{i.descricao}{i.parcelas && <span className="text-[13px] text-fraco"> {i.parcela}/{i.parcelas}</span>}</span><span className="block truncate text-[13.5px] text-fraco">{[i.categoria, i.conta_destino ? `${i.conta} para ${i.conta_destino}` : i.conta, diaCurto(i.vence_em)].filter(Boolean).join(', ')}</span></span></label>
-        <span className="flex items-center gap-2">{st === 'repetido' && <Etiqueta>Já importado</Etiqueta>}{st === 'parecido' && <Etiqueta tom="ambar">Parece repetido</Etiqueta>}{i.tipo === 'pagamento_fatura' && <Etiqueta>Fatura</Etiqueta>}{i.divisao && <Etiqueta>Dividida em {i.divisao.length}</Etiqueta>}<Valor v={t === 'receita' ? Math.abs(i.valor) : t === 'transferencia' || t === null ? Math.abs(i.valor) : -Math.abs(i.valor)} tinta={t === 'receita' ? 'entrada' : 'neutra'} className="font-medium" /></span>
+        <span className="flex items-center gap-2">{st === 'repetido' && <Etiqueta>Já importado</Etiqueta>}{st === 'parecido' && <Etiqueta tom="ambar">Parece repetido</Etiqueta>}{st === 'fatura' && <Etiqueta>Já está na fatura</Etiqueta>}{i.tipo === 'pagamento_fatura' && <Etiqueta>Fatura</Etiqueta>}{i.divisao && <Etiqueta>Dividida em {i.divisao.length}</Etiqueta>}<Valor v={valorDe(i)} tinta={t === 'receita' ? 'entrada' : 'neutra'} className="font-medium" /></span>
         {i.confirmar && ligado && <Fichas rotulo={`${i.descricao} é`} className="w-full sm:w-56" valor={(t ?? '') as 'receita'} mudar={(v) => setTipos((x) => ({ ...x, [i.chave]: v }))} itens={[{ id: 'receita', nome: 'Receita' }, { id: 'despesa', nome: 'Despesa' }]} />}
       </li>
     );
@@ -115,7 +120,7 @@ export function Importar() {
       </>}
 
       {passo === 'contas' && <>
-        <Cartao titulo="Para onde vai cada conta" sub={`${itens.length} lançamentos em ${nomes.length === 1 ? '1 arquivo' : `${nomes.length} arquivos`}`}>
+        <Cartao titulo="Para onde vai cada conta" sub={`${nomes.length === 1 ? nomes[0] : `${nomes.length} arquivos`}: ${itens.length === 1 ? '1 lançamento' : `${itens.length} lançamentos`} com vencimento de ${diaCurto(vencimentos[0]!, '')} a ${diaCurto(vencimentos.at(-1)!, '')}`}>
           <ul className="flex flex-col">{Object.entries(destinos).map(([nome, d]) => {
             const nova = 'nova' in d, n = itens.filter((i) => i.conta === nome || i.conta_destino === nome).length;
             return (
@@ -138,8 +143,9 @@ export function Importar() {
         <Cartao>
           <dl className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-4 [&_dt]:text-[13.5px] [&_dt]:text-fraco [&_dd]:text-lg [&_dd]:font-semibold"><div><dt>Vão entrar</dt><dd>{vao.length}</dd></div><div><dt>Receitas</dt><dd><Valor v={soma('receita')} tinta="entrada" /></dd></div><div><dt>Despesas</dt><dd><Valor v={soma('despesa') + soma('pagamento_fatura')} tinta="saida" /></dd></div><div><dt>Já estavam aqui</dt><dd>{repetidos}</dd></div></dl>
           <div className="mt-4 flex flex-col gap-4 border-t border-linha pt-4">
-            {itens.some((i) => i.parcelas) && <Chave rotulo="Criar as parcelas que ainda faltam" dica={completar && novasParcelas ? `Mais ${novasParcelas} ${novasParcelas === 1 ? 'parcela' : 'parcelas'} nos próximos meses.` : 'O arquivo só traz as parcelas do mês exportado.'} ligado={completar} mudar={setCompletar} />}
+            {itens.some((i) => i.parcelas) && <Chave rotulo="Criar as parcelas que ainda faltam" dica={extras.length ? `Mais ${extras.length} ${extras.length === 1 ? 'parcela' : 'parcelas'} nos próximos meses.` : 'O arquivo só traz as parcelas do mês exportado.'} ligado={completar} mudar={setCompletar} />}
             {itens.some((i) => i.recorrencia === 'fixa') && <Chave rotulo="Continuar repetindo as contas fixas" dica="As receitas e despesas fixas do arquivo passam a aparecer todo mês." ligado={repetirFixas} mudar={setRepetirFixas} />}
+            {naFatura.length > 0 && <p className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="credit_card" className="size-5" /><span>{naFatura.length === 1 ? '1 compra do cartão ficou de fora' : `${naFatura.length} compras do cartão ficaram de fora`}, porque a fatura de {[...new Set(naFatura.map((i) => i.vence_em.slice(0, 7)))].map((m) => nomeDoMes(m).toLowerCase()).join(', ')} já está aqui como uma despesa só. Para ter compra por compra, exclua essa fatura em Lançamentos e importe de novo.</span></p>}
             {itens.some((i) => i.tipo === 'pagamento_fatura') && <p className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="credit_card" className="size-5" /><span>O arquivo não traz as compras do cartão. Por isso a fatura paga entra como uma despesa só.</span></p>}
           </div>
         </Cartao>

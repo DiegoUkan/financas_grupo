@@ -109,6 +109,67 @@ test('monta contas, categorias, parcelas e saldo de hoje', () => {
   assert.equal(conferir(proximo, ls, () => null).get(proximo[0]!.chave), 'repetido');
 });
 
+// Modelo com 12 colunas e sem cabeçalho: compras do cartão uma a uma, sem a fatura.
+const DETALHADO = [
+  '"Sofá  3/8","200.00","13/05/2026","10/12/2026","","Moradia","Mobília","Banco A","","","","Sofá"',
+  '"Posto","442.16","04/12/2026","04/12/2026","04/12/2026","Carro","Combustível","Banco A","","","#Posto","Posto"',
+  '"Padaria","600.10","05/11/2026","02/12/2026","02/12/2026","Alimentação","Café","Banco A","","Cartão A","","PAD 01"',
+  '"Fone  2/4","350.00","20/10/2026","02/12/2026","02/12/2026","Compras","Outros","Banco A","","Cartão A","","Fone"',
+  '"Compra cancelada","-50.00","06/11/2026","02/12/2026","02/12/2026","Compras","Estornos","Banco A","","Cartão A","","Compra cancelada"',
+  '"Desistida  1/12","30.00","10/10/2026","02/11/2026","02/11/2026","Compras","Outros","Banco A","","Cartão A","","Desistida"',
+].join('\n');
+const lerTudo = (textos: string[], nomes: string[] = []) => { const r = juntarArquivos(textos, nomes); return combinar(r.extrato, r.despesas, r.tipadas); };
+
+test('despesas com 12 colunas: lê o cartão, e estorno abate', () => {
+  const r = lerTudo([`\uFEFF${DETALHADO}`]);
+  assert.ok(r.length === 6 && r.every((i) => i.tipo === 'despesa' && !i.confirmar));
+  assert.deepEqual(r.filter((i) => i.cartao && i.vence_em === '2026-12-02').reduce((t, i) => t + i.valor, 0), -90010);
+  assert.equal(r.find((i) => i.descricao === 'Compra cancelada')!.valor, 5000);
+  const gravado = preparar(marcar(r)).grupos.flat().find((l) => l.descricao === 'Compra cancelada')!;
+  assert.deepEqual([gravado.tipo, gravado.valor, gravado.etiquetas], ['despesa', 5000, ['Cartão A']]);
+  assert.throws(() => lerTudo(['"a","1.00","01/12/2026"']), /esperava 11 ou 12 colunas, veio 3/);
+});
+
+test('sem cabeçalho e sem cartão, o nome do arquivo diz o tipo; sem nome, pergunta', () => {
+  const linha = '"Salário","2000.00","01/12/2026","01/12/2026","01/12/2026","Trabalho","","Banco A","","","","Salário"';
+  const tipo = (nome?: string) => lerTudo([linha], nome ? [nome] : []).map((i) => [i.tipo, i.valor, i.confirmar])[0];
+  assert.deepEqual(tipo('Receitas ana.csv'), ['receita', 200000, false]);
+  assert.deepEqual(tipo('Despesas ana.csv'), ['despesa', -200000, false]);
+  assert.deepEqual(tipo(), ['indefinido', 200000, true]);
+});
+
+test('os três modelos juntos não duplicam: a fatura dá lugar às compras', () => {
+  const r = lerTudo([EXTRATO, DESPESAS, DETALHADO]), dez = r.filter((i) => i.vence_em.startsWith('2026-12'));
+  assert.equal(r.filter((i) => i.tipo === 'pagamento_fatura' || i.descricao === 'Cartão A').length, 0);
+  assert.equal(r.filter((i) => i.descricao === 'Sofá').length, 1);
+  assert.equal(r.filter((i) => i.descricao === 'Posto').length, 1);
+  assert.deepEqual(r.filter((i) => i.tipo === 'receita').map((i) => i.descricao), ['Salário']);
+  const gasto = (l: typeof r) => l.filter((i) => i.tipo === 'despesa' || i.tipo === 'pagamento_fatura').reduce((t, i) => t + i.valor, 0);
+  assert.equal(gasto(dez), gasto(combinar(EXTRATO, DESPESAS).filter((i) => i.vence_em.startsWith('2026-12'))));
+});
+
+test('fatura já importada: as compras dela ficam de fora, e o contrário também é avisado', () => {
+  const antes = marcar(combinar(EXTRATO, DESPESAS)).filter((i) => i.tipo !== 'indefinido'), p = preparar(antes), banco = p.contas.find((c) => c.nome === 'Banco A')!.id;
+  const agora = marcar(lerTudo([DETALHADO])), s = conferir(agora, p.grupos.flat(), () => banco), de = (d: string) => s.get(agora.find((i) => i.descricao === d)!.chave);
+  assert.deepEqual(['Sofá', 'Posto', 'Padaria', 'Fone', 'Compra cancelada', 'Desistida'].map(de), ['repetido', 'repetido', 'fatura', 'fatura', 'fatura', undefined]);
+  const q = preparar(agora), bancoQ = q.contas[0]!.id, fatura = antes.find((i) => i.tipo === 'pagamento_fatura')!;
+  assert.equal(conferir([fatura], q.grupos.flat(), () => bancoQ).get(fatura.chave), 'parecido');
+});
+
+test('a mesma fatura com outra data de lançamento parece repetida, e compras iguais de verdade continuam entrando', () => {
+  const antes = marcar(combinar(EXTRATO, DESPESAS)).filter((i) => i.tipo !== 'indefinido'), p = preparar(antes), banco = p.contas.find((c) => c.nome === 'Banco A')!.id;
+  const cafe = 'Café,0.85,08/12/2026,08/12/2026,08/12/2026,Alimentação,Café,Banco A,,,', outraData = 'Cartão A,900.1,20/11/2026,02/12/2026,02/12/2026,,,Banco A,,,';
+  const agora = marcar(combinar([outraData, cafe, cafe, cafe].join('\n'), null)), s = conferir(agora, p.grupos.flat(), () => banco);
+  assert.deepEqual(agora.map((i) => [i.descricao, s.get(i.chave)]), [['Cartão A', 'parecido'], ['Café', 'repetido'], ['Café', 'repetido'], ['Café', undefined]]);
+});
+
+test('não cria parcela em mês que o arquivo já cobre', () => {
+  const faltam = parcelasQueFaltam(lerTudo([DETALHADO]));
+  assert.deepEqual(faltam.filter((i) => i.descricao === 'Desistida'), []);
+  assert.deepEqual(faltam.filter((i) => i.descricao === 'Fone').map((i) => i.vence_em), ['2027-01-02', '2027-02-02']);
+  assert.equal(faltam.filter((i) => i.descricao === 'Sofá').length, 5);
+});
+
 test('lotes nunca separam os dois lados de uma transferência', () => {
   const g = Array.from({ length: 30 }, (_, i) => Array.from({ length: (i % 3) + 1 }, () => ({ grupo_id: String(i) }) as Lancamento)), lotes = emLotes(g, 7);
   assert.ok(lotes.every((l) => l.length <= 7) && lotes.flat().length === g.flat().length);

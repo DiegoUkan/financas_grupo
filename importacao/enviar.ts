@@ -34,14 +34,14 @@ async function listar<T extends keyof Linhas>(tableId: T): Promise<Linhas[T][]> 
 }
 const [contas, categorias, series, existentes] = await Promise.all([listar('contas'), listar('categorias'), listar('series'), listar('lancamentos')]);
 
-const { extrato, despesas } = juntarArquivos(arquivos.map((a) => readFileSync(a, 'utf8'))), itens = marcar(combinar(extrato, despesas).filter((i) => i.valor !== 0));
+const { extrato, despesas, tipadas } = juntarArquivos(arquivos.map((a) => readFileSync(a, 'utf8')), arquivos.map((a) => path.basename(a))), itens = marcar(combinar(extrato, despesas, tipadas).filter((i) => i.valor !== 0));
 const nomes = [...new Set(itens.flatMap((i) => [i.conta, ...(i.conta_destino ? [i.conta_destino] : [])]))], destinos: Record<string, Destino> = Object.fromEntries(nomes.map((n) => { const c = acharConta(n, contas); return [n, c ? { id: c.id } : { nova: tipoProvavel(n), saldoHoje: null }]; }));
 const situacao = conferir(itens, existentes, (n) => { const d = destinos[n]; return d && 'id' in d ? d.id : null; }), vao = itens.filter((i) => !situacao.has(i.chave)), repetidos = itens.length - vao.length;
 if (vao.some((i) => i.tipo === 'indefinido')) parar('Há lançamentos que podem ser receita ou despesa. Use a tela Importar do app para decidir.');
-const importacaoId = novoId(), mais = marcar(parcelasQueFaltam(vao)), chaves = new Set([...existentes.map((l) => l.origem_chave), ...itens.map((i) => i.chave)]);
+const importacaoId = novoId(), mais = marcar(parcelasQueFaltam(itens.filter((i) => !situacao.has(i.chave) || situacao.get(i.chave) === 'fatura'), itens)), chaves = new Set([...existentes.map((l) => l.origem_chave), ...itens.map((i) => i.chave)]);
 const p = montar([...vao, ...mais.filter((i) => !chaves.has(i.chave))], { espacoId, ctx: { pessoaId: dono.userId, novoId, faturas: [] }, importacaoId, contas, categorias, series, destinos, compartilhado: true, repetirFixas: true }), novos = p.grupos.flat();
 
-console.log(`Espaço: ${espaco[0]!.name}, de ${dono.userName}\nJá importados antes ou parecidos: ${repetidos}\nContas novas: ${p.contas.map((c) => `${c.nome} (${c.tipo})`).join(', ') || 'nenhuma'}\nCategorias novas: ${p.categorias.map((c) => c.nome).join(', ') || 'nenhuma'}\nFixas e parceladas: ${p.series.length}\nLançamentos: ${novos.length}`);
+console.log(`Espaço: ${espaco[0]!.name}, de ${dono.userName}\nJá importados antes, parecidos ou de fatura que já entrou: ${repetidos}\nContas novas: ${p.contas.map((c) => `${c.nome} (${c.tipo})`).join(', ') || 'nenhuma'}\nCategorias novas: ${p.categorias.map((c) => c.nome).join(', ') || 'nenhuma'}\nFixas e parceladas: ${p.series.length}\nLançamentos: ${novos.length}`);
 const porMes = new Map<string, Lancamento[]>(); for (const l of novos) porMes.set(l.vence_em.slice(0, 7), [...(porMes.get(l.vence_em.slice(0, 7)) ?? []), l]);
 for (const [m, ls] of [...porMes].sort()) console.log(`  ${m}  ${String(ls.length).padStart(3)}  entradas ${reais(ls.filter((l) => l.tipo === 'receita').reduce((t, l) => t + l.valor, 0)).padStart(12)}  saídas ${reais(ls.filter((l) => l.tipo === 'despesa').reduce((t, l) => t + l.valor, 0)).padStart(13)}`);
 if (!novos.length) { console.log('\nNada novo para importar.'); process.exit(0); }
