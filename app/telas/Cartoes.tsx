@@ -16,6 +16,7 @@ import { Icone } from '../ui/Icone.tsx';
 import { Janela } from '../ui/Janela.tsx';
 import { Botao, BotaoIcone, Cartao, cx, Dica, Erro, Etiqueta, Fichas, MenuMais, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
 import { contaVazia, Cores, QuemVe, RemoverConta, useSalvarConta } from './Contas.tsx';
+import { MoverConta } from './MoverConta.tsx';
 
 const SITUACAO: Record<SituacaoFatura, { nome: string; tom: 'azul' | 'verde' | 'vermelho' | 'neutro' | 'ambar'; icone: 'lock_open' | 'lock' | 'check' | 'warning' | 'remove' }> = {
   aberta: { nome: 'Aberta', tom: 'azul', icone: 'lock_open' }, fechada: { nome: 'Fechada', tom: 'ambar', icone: 'lock' }, atrasada: { nome: 'Atrasada', tom: 'vermelho', icone: 'warning' }, paga: { nome: 'Paga', tom: 'verde', icone: 'check' }, vazia: { nome: 'Sem compras', tom: 'neutro', icone: 'remove' },
@@ -102,8 +103,8 @@ function FaturasFuturas({ cartoes }: { cartoes: Conta[] }) {
 }
 
 export function Cartoes() {
-  const { mes, abrir } = useSessao(), { cartoes, todas, porId, isPending, error, refetch } = useContas(), faturas = useLista('faturas'), doMes = useDoMes(), somas = useSomas(), gravar = useGravar(), ir = useNavigate(), [p, setP] = useSearchParams(), h = hoje();
-  const [janela, setJanela] = useState<{ tipo: 'form' | 'datas' | 'remover'; cartao?: Conta } | null>(() => (p.get('novo') ? { tipo: 'form' } : null)), [arquivados, setArquivados] = useState(false);
+  const { mes, abrir, espacos } = useSessao(), { cartoes, todas, porId, isPending, error, refetch } = useContas(), faturas = useLista('faturas'), doMes = useDoMes(), somas = useSomas(), gravar = useGravar(), ir = useNavigate(), [p, setP] = useSearchParams(), h = hoje();
+  const [janela, setJanela] = useState<{ tipo: 'form' | 'datas' | 'mover' | 'remover'; cartao?: Conta } | null>(() => (p.get('novo') ? { tipo: 'form' } : null)), [arquivados, setArquivados] = useState(false);
   const fechar = () => { setJanela(null); if (p.get('novo')) setP({}, { replace: true }); };
   const guardados = todas.filter((c) => c.arquivada && c.tipo === 'cartao'), mostrar = arquivados ? guardados : cartoes;
   const linhas = mostrar.map((c) => ({ c, f: resumoDaFatura(c, mes, doMes.data ?? [], h, faturas.lista), usado: somas.data ? limiteUsado(c, somas.data) : 0 }));
@@ -121,7 +122,7 @@ export function Cartoes() {
               <li key={c.id}><Cartao semMargem className="h-full">
                 <div className="flex items-center gap-3 pt-4 pr-2 pl-5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} className="size-11" /><div className="min-w-0 flex-1"><h2 className="truncate text-[17px] font-medium">{c.nome}</h2><p className="flex items-center gap-1 text-[13.5px] text-fraco">{c.final_cartao ? `Final ${c.final_cartao}` : 'Cartão de crédito'}{!c.compartilhado && <Icone nome="lock" className="size-4" />}</p></div>
                   {!c.arquivada && <><BotaoIcone nome="add" rotulo="Nova compra" onClick={() => abrir({ janela: 'lancamento', tipo: 'despesa', conta_id: c.id })} /><BotaoIcone nome="receipt_long" rotulo="Ver compras" onClick={() => ir(`/lancamentos?conta=${c.id}`)} /></>}
-                  <MenuMais rotulo={`Opções de ${c.nome}`} itens={c.arquivada ? [{ nome: 'Desarquivar', icone: 'unarchive', acao: () => { gravar([atualizar('contas', { ...c, arquivada: false })], `${c.nome} voltou`).catch(() => {}); } }] : [{ nome: 'Editar cartão', icone: 'edit', acao: () => setJanela({ tipo: 'form', cartao: c }) }, { nome: 'Datas desta fatura', icone: 'calendar_month', acao: () => setJanela({ tipo: 'datas', cartao: c }) }, 'linha', { nome: 'Excluir ou arquivar', icone: 'delete', perigo: true, acao: () => setJanela({ tipo: 'remover', cartao: c }) }]} /></div>
+                  <MenuMais rotulo={`Opções de ${c.nome}`} itens={c.arquivada ? [{ nome: 'Desarquivar', icone: 'unarchive', acao: () => { gravar([atualizar('contas', { ...c, arquivada: false })], `${c.nome} voltou`).catch(() => {}); } }] : [{ nome: 'Editar cartão', icone: 'edit', acao: () => setJanela({ tipo: 'form', cartao: c }) }, { nome: 'Datas desta fatura', icone: 'calendar_month', acao: () => setJanela({ tipo: 'datas', cartao: c }) }, 'linha', espacos.length > 1 && { nome: 'Mover para outro espaço', icone: 'swap_horiz', acao: () => setJanela({ tipo: 'mover', cartao: c }) }, { nome: 'Excluir ou arquivar', icone: 'delete', perigo: true, acao: () => setJanela({ tipo: 'remover', cartao: c }) }]} /></div>
                 <dl className="mt-3 grid grid-cols-3 px-5 [&_dt]:text-[13px] [&_dt]:text-fraco [&>div:last-child]:text-right [&>div:nth-child(2)]:text-center"><div><dt>Limite</dt><dd><Valor v={c.limite ?? 0} /></dd></div><div><dt>Em aberto</dt><dd><Valor v={usado} /></dd></div><div><dt>Livre</dt><dd><Valor v={livre} tinta={livre < 0 ? 'saida' : 'neutra'} /></dd></div></dl>
                 <div className="px-5 pt-2 pb-4"><Progresso rotulo="Limite usado" parte={c.limite ? usado / c.limite : 0} cor={c.cor ?? '#1e88e5'} className="h-3!" /></div>
                 <dl className="mx-5 grid grid-cols-3 border-y border-dashed border-linha py-3 [&_dt]:text-[13px] [&_dt]:text-fraco [&>div:last-child]:text-right [&>div:nth-child(2)]:text-center"><div className="min-w-0"><dt>Conta</dt><dd className="truncate">{c.conta_pagamento_id ? nomeDaConta(porId.get(c.conta_pagamento_id)) : 'Nenhuma'}</dd></div><div><dt>{h >= f.fecha_em ? 'Fechou' : 'Fecha'}</dt><dd>{diaCurto(f.fecha_em)}</dd></div><div><dt>{h > f.vence_em ? 'Venceu' : 'Vence'}</dt><dd>{diaCurto(f.vence_em)}</dd></div></dl>
@@ -137,6 +138,7 @@ export function Cartoes() {
       {mostrar.length > 0 && <Pilula>{resumo}</Pilula>}
       {janela?.tipo === 'form' && <FormCartao cartao={janela.cartao} aoFechar={fechar} />}
       {janela?.tipo === 'datas' && <DatasDaFatura cartao={janela.cartao!} mes={mes} faturas={faturas.lista} aoFechar={fechar} />}
+      {janela?.tipo === 'mover' && <MoverConta conta={janela.cartao!} aoFechar={fechar} />}
       {janela?.tipo === 'remover' && <RemoverConta conta={janela.cartao!} aoFechar={fechar} />}
     </Tela>
   );

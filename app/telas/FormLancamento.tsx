@@ -229,7 +229,7 @@ function Detalhe({ lancamento: l, aoFechar }: { lancamento: Lancamento; aoFechar
   };
   return (
     <Janela titulo={fatura ? 'Pagamento de fatura' : 'Ajuste de saldo'} aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Fechar</Botao><Botao variante="perigo" icone="undo" ocupado={ocupado} onClick={apagar}>{fatura ? 'Desfazer pagamento' : 'Excluir ajuste'}</Botao></>}>
-      <Valor v={l.valor} className="text-[34px] font-semibold" />
+      <Valor v={l.valor} tinta="auto" className="text-[34px] font-semibold" />
       <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 [&>dt]:text-fraco"><dt>Descrição</dt><dd>{l.descricao}</dd><dt>Conta</dt><dd>{nomeDaConta(porId.get(l.conta_id))}</dd><dt>Data</dt><dd>{diaCurto(l.efetivado_em ?? l.vence_em)}</dd></dl>
       <Erro erro={erro} />
     </Janela>

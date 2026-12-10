@@ -143,6 +143,8 @@ export function useGerarFixas() {
     const ops: Operacao[] = [];
     for (const serie of series.lista) {
       if (serie.tipo !== 'fixa' || !serie.ativa || (serie.gerada_ate ?? '') >= alvo) continue;
+      // Sem a conta aqui (está sendo movida de espaço), espera. Marcar como gerada faria o mês sumir.
+      if ([serie.conta_id, serie.conta_destino_id].some((id) => id && !todas.some((c) => c.id === id))) continue;
       const novas = gerarFixas(serie, todas, alvo, ctx);
       if (ops.length + novas.length + 1 > POR_GRAVACAO) break; // o resto vai na próxima volta
       ops.push(...novas.map((l) => criar('lancamentos', l)), atualizar('series', { ...serie, gerada_ate: alvo }));

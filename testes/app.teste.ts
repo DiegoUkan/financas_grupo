@@ -10,7 +10,9 @@ import { bancoPeloNome, iniciais } from '../dominio/bancos.ts';
 import { datasDaFatura, faturaDaCompra, resumoDaFatura } from '../dominio/cartao.ts';
 import { CATEGORIAS_SUGERIDAS } from '../dominio/categorias-sugeridas.ts';
 import { dividir, montarLancamento, montarPagamentoFatura, montarParcelas, montarTransferencia, type Contexto, type Rascunho } from '../dominio/lancamento.ts';
+import { ponta, saldosDoExtrato, tituloDoDia, transferencias } from '../dominio/extrato.ts';
 import { diaNoMes, diasEntre, fimDoMes, hoje, mesesEntre, nomeDoDia, somarDias, somarMeses } from '../dominio/mes.ts';
+import { moverConta } from '../dominio/mover.ts';
 import { gastoDoOrcamento, porDia, porRecorrencia, ranking, totalDo } from '../dominio/resumo.ts';
 import { limiteUsado, saldoDaConta, saldoGeral, somar } from '../dominio/saldo.ts';
 import { agrupar, escreverFiltro, filtrar, filtroDoMes, lerFiltro, paraCsv, saldoPorDia } from '../dominio/relatorio.ts';
@@ -219,4 +221,47 @@ test('saldo dia a dia termina no previsto, com fatura no vencimento e atrasado e
   assert.equal(d.length, 31);
   assert.deepEqual([d[0], d[1], d[8], d[9], d[19], d[30]], [10000, 9000, 9000, 4700, 4500, 4500]); // dia 10: fatura de 40,00 e atrasado de 3,00; o de novembro fica fora
   assert.equal(d[30], saldoGeral(contas, s).previsto);
+});
+
+test('extrato: a transferência aparece pelo lado da conta aberta, e na lista geral pelo lado que entra no total', () => {
+  const t = (de: string, para: string) => transferencias(montarTransferencia({ descricao: 'T', valor: 700, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: null }, conta({ id: de }), conta({ id: para }), ctx)).values().next().value!;
+  const dentro = (id: string) => id !== 'fora', ver = (de: string, para: string, aberta: string | null = null) => { const p = ponta(t(de, para), aberta, dentro); return [p.l.conta_id, p.l.valor, p.neutra]; };
+  assert.deepEqual([ver('c1', 'c2', 'c1'), ver('c1', 'c2', 'c2')], [['c1', -700, false], ['c2', 700, false]]);
+  assert.deepEqual([ver('c1', 'fora'), ver('fora', 'c1'), ver('c1', 'c2')], [['c1', -700, false], ['c1', 700, false], ['c1', -700, true]]);
+  // A outra conta pode ser particular de outra pessoa: só existe uma ponta.
+  const so = { entra: t('c1', 'c2').entra! }; assert.equal(ponta(so, null, dentro).l.valor, 700);
+});
+
+test('extrato: saldo no fim de cada dia conta o pendente, e o título do dia diz o mês quando é outro', () => {
+  const s = saldosDoExtrato(1000, [{ caixa_em: '2026-12-10', valor: -300 }, { caixa_em: '2026-12-02', valor: 500 }, { caixa_em: '2026-12-10', valor: -100 }]);
+  assert.deepEqual([...s], [['2026-12-02', 1500], ['2026-12-10', 1100]]);
+  const t = (dia: string) => tituloDoDia(dia, '2026-12', '2026-12-10');
+  assert.deepEqual(['2026-12-10', '2026-12-09', '2026-12-01', '2026-07-15', '2025-07-15'].map(t), ['10 • quinta-feira (hoje)', '09 • quarta-feira (ontem)', '01 • terça-feira', '15 de julho • quarta-feira', '15 de julho de 2025 • terça-feira']);
+});
+
+const memoria = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } }; };
+
+test('mover conta: leva histórico, fixas e categorias, e pode continuar se parar no meio', async () => {
+  const dados = exemplo('2026-12-10'), s = criarSimulado(memoria(), { ...dados, sessao: { id: 'ana', nome: 'Ana', email: '' }, espacos: [{ id: 'familia', nome: 'Família' }, { id: 'loja', nome: 'Loja' }] });
+  const c = dados.contas.find((x) => x.id === 'itau')!, lado = async (e: string) => ({ contas: await s.listar('contas', e), categorias: await s.listar('categorias', e) });
+  await s.gravar([criar('categorias', { id: 'mor', espaco_id: 'loja', nome: 'MORADIA', tipo: 'despesa', pai_id: null, cor: '#000000', icone: null, arquivada: false })]);
+  const plano = async () => moverConta(c, { id: 'loja', ...(await lado('loja')) }, { ...(await lado('familia')), series: await s.listar('series', 'familia'), faturas: await s.listar('faturas', 'familia'), metas: await s.listar('metas', 'familia'), lancamentos: await s.ligados('conta_id', c.id) }, novoId);
+  const antes = await s.ligados('conta_id', c.id), fixas = (await s.listar('series', 'familia')).filter((x) => x.conta_id === c.id).length, p = await plano();
+  assert.equal(p.impedimento, null); assert.deepEqual([p.lancamentos, p.ops.at(-1)!.tabela], [antes.length, 'contas']); assert.ok(antes.length > 5 && fixas > 0);
+  // Parou depois das categorias e de parte dos lançamentos: mover de novo termina, sem criar categoria em dobro.
+  const meio = p.categorias.length + 3; await s.gravar(p.ops.slice(0, meio));
+  const q = await plano(); assert.deepEqual([q.lancamentos, q.categorias.length], [antes.length - 3, 0]); await s.gravar(q.ops);
+  const la = await lado('loja'), ls = await s.ligados('conta_id', c.id), nomes = (cs: Categoria[]) => new Map(cs.map((x) => [x.id, x.nome.toLowerCase()])), [de, para] = [nomes(dados.categorias), nomes(la.categorias)];
+  assert.deepEqual([la.contas.map((x) => x.id), (await lado('familia')).contas.some((x) => x.id === c.id)], [['itau'], false]);
+  assert.deepEqual([ls.length, ls.every((l) => l.espaco_id === 'loja'), ls.reduce((t, l) => t + l.valor, 0)], [antes.length, true, antes.reduce((t, l) => t + l.valor, 0)]);
+  for (const l of antes) assert.equal(para.get(ls.find((x) => x.id === l.id)!.categoria_id ?? ''), de.get(l.categoria_id ?? ''), l.descricao);
+  assert.equal(la.categorias.filter((x) => x.nome.toLowerCase() === 'moradia').length, 1, 'usa a que já existe');
+  assert.equal((await s.listar('series', 'loja')).length, fixas);
+});
+
+test('mover conta: transferência fixa impede, cartão que fica perde a conta de pagamento', () => {
+  const d = exemplo('2026-12-10'), mover = (id: string) => moverConta(d.contas.find((c) => c.id === id)!, { id: 'loja', contas: [], categorias: [] }, d, novoId, false);
+  assert.match(mover('reserva').impedimento!, /Guardar na reserva.*Nubank/);
+  const cartao = d.contas.find((c) => c.tipo === 'cartao' && c.conta_pagamento_id === 'itau')!, p = mover('itau'), contas = p.ops.filter((o) => o.tabela === 'contas').map((o) => (o as { linha: Conta }).linha);
+  assert.deepEqual(contas.map((c) => [c.id, c.espaco_id, c.conta_pagamento_id, c.no_total]), [[cartao.id, 'familia', null, true], ['itau', 'loja', null, false]]);
 });

@@ -116,8 +116,11 @@ export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome
 export type Destino = { id: string } | { nova: TipoConta; saldoHoje?: number | null };
 export type Pronto = { contas: Conta[]; categorias: Categoria[]; series: Serie[]; /** Cada grupo é gravado inteiro ou não é gravado. */ grupos: Lancamento[][] };
 
+/** Tira o que é de contas que não vão ser importadas aqui, inclusive as transferências com elas. */
+export const semContas = (itens: Item[], fora: Set<string>) => itens.filter((i) => !fora.has(i.conta) && !(i.conta_destino && fora.has(i.conta_destino)));
+
 /** `arquivo` é tudo o que foi lido, inclusive o que não vai entrar: é por ele que se sabe quais fixas pararam. */
-export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string; espacoId: string; ctx: Contexto; importacaoId: string; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
+export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string; espacoId: string; /** Os outros espaços da pessoa: uma conta movida traz de lá as suas fixas. */ outrosEspacos?: string[]; ctx: Contexto; importacaoId: string; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
   const r: Pronto = { contas: [], categorias: [], series: [], grupos: [] }, contaPorNome = new Map<string, Conta>(), base = { espaco_id: o.espacoId, dono_id: o.ctx.pessoaId, compartilhado: o.compartilhado };
   const conta = (nome: string): Conta => {
     const pronta = contaPorNome.get(nome);
@@ -138,7 +141,7 @@ export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string;
     if (!f) { f = { id: o.ctx.novoId(), espaco_id: o.espacoId, nome: filha.slice(0, 60), tipo, pai_id: mae.id, cor: null, icone: null, arquivada: false }; r.categorias.push(f); }
     return f.id;
   };
-  const ctx: Contexto = { ...o.ctx, origem: 'importacao' }, serieDe = new Map<string, string>(), ultimas = new Map<string, { i: Item; l: Lancamento }>();
+  const jaTem = new Set(o.series.map((s) => s.id)), ctx: Contexto = { ...o.ctx, origem: 'importacao' }, serieDe = new Map<string, string>(), ultimas = new Map<string, { i: Item; l: Lancamento }>();
   const simples = (i: Importado, chave: string, extra: Partial<Lancamento> = {}): Lancamento => {
     // O relatório com cabeçalho não traz as compras do cartão: nele, a fatura paga entra como uma despesa só.
     const tipo = i.tipo === 'receita' ? 'receita' : 'despesa', c = conta(i.conta), valor = tipo === 'receita' ? Math.abs(i.valor) : i.valor > 0 && i.tipo === 'indefinido' ? -i.valor : i.valor;
@@ -153,7 +156,7 @@ export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string;
     if (i.divisao) { const grupo_id = o.ctx.novoId(); r.grupos.push(i.divisao.map((p, n) => simples(p, n ? `${i.chave}.${n + 1}` : i.chave, { grupo_id, grupo_tipo: 'divisao' }))); continue; }
     const l = simples(i, i.chave), fixa = i.recorrencia === 'fixa';
     if ((fixa && o.repetirFixas) || i.parcelas) {
-      const k = impressao(`serie|${o.espacoId}|${l.conta_id}|${i.descricao}|${fixa ? 'fixa' : `${i.parcelas}|${i.lancado_em}`}`);
+      const ids = [o.espacoId, ...(o.outrosEspacos ?? [])].map((e) => impressao(`serie|${e}|${l.conta_id}|${i.descricao}|${fixa ? 'fixa' : `${i.parcelas}|${i.lancado_em}`}`)), k = ids.find((x) => jaTem.has(x)) ?? ids[0]!;
       serieDe.set(i.chave, k); l.serie_id = k;
       const u = ultimas.get(k);
       if (!u || u.l.vence_em < l.vence_em) ultimas.set(k, { i, l });
@@ -164,7 +167,7 @@ export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string;
     const d = o.destinos[nome];
     if (d && 'nova' in d && typeof d.saldoHoje === 'number') c.saldo_inicial = d.saldoHoje - r.grupos.flat().reduce((t, l) => (l.conta_id === c.id && l.efetivado_em ? t + l.valor : t), 0);
   }
-  const jaTem = new Set(o.series.map((s) => s.id)), pararam = fixasQuePararam(o.arquivo ?? itens), mesPassado = somarMeses((o.hoje ?? hoje()).slice(0, 7), -1);
+  const pararam = fixasQuePararam(o.arquivo ?? itens), mesPassado = somarMeses((o.hoje ?? hoje()).slice(0, 7), -1);
   for (const [id, { i, l }] of ultimas) {
     if (jaTem.has(id)) continue;
     const parou = !i.parcelas && pararam.has(nomeDaFixa(i)), mes = l.vence_em.slice(0, 7);

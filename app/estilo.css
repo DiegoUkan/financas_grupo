@@ -29,6 +29,7 @@
   --vermelho-leve: light-dark(#fdebe9, #43221f);
   --ambar: light-dark(#8f5600, #ffc766);
   --ambar-leve: light-dark(#fff3dc, #3d2f12);
+  --amarelo: light-dark(#f2b100, #ffc233);
   --sombra: 0 1px 2px light-dark(rgb(40 80 140 / .06), rgb(0 0 0 / .3)), 0 8px 24px light-dark(rgb(40 80 140 / .055), rgb(0 0 0 / .15));
 }
 :root[data-tema='claro'] { color-scheme: light; }
@@ -41,7 +42,7 @@
   --color-azul: var(--azul); --color-azul-forte: var(--azul-forte); --color-azul-botao: var(--azul-botao); --color-azul-leve: var(--azul-leve); --color-topo: var(--topo);
   --color-verde: var(--verde); --color-verde-vivo: var(--verde-vivo); --color-verde-leve: var(--verde-leve);
   --color-vermelho: var(--vermelho); --color-vermelho-vivo: var(--vermelho-vivo); --color-vermelho-leve: var(--vermelho-leve);
-  --color-ambar: var(--ambar); --color-ambar-leve: var(--ambar-leve);
+  --color-ambar: var(--ambar); --color-ambar-leve: var(--ambar-leve); --color-amarelo: var(--amarelo);
   --shadow-cartao: var(--sombra);
   --radius-cartao: 22px;
   --ease-sai: cubic-bezier(.2, .8, .2, 1);

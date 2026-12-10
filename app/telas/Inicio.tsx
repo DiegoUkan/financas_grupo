@@ -69,7 +69,7 @@ function CartaoContas({ contas, todas, somas, mes, doMes }: { contas: Conta[]; t
   const ir = useNavigate();
   const linhas = contas.map((c) => {
     const meus = doMes?.filter((l) => l.conta_id === c.id && l.efetivado_em) ?? [];
-    return { c, entrou: meus.filter((l) => l.valor > 0).reduce((t, l) => t + l.valor, 0), saiu: -meus.filter((l) => l.valor < 0).reduce((t, l) => t + l.valor, 0), saldo: somas ? saldoDaConta(c, somas, todas) : null };
+    return { c, entrou: meus.filter((l) => l.valor > 0).reduce((t, l) => t + l.valor, 0), saiu: meus.filter((l) => l.valor < 0).reduce((t, l) => t + l.valor, 0), saldo: somas ? saldoDaConta(c, somas, todas) : null };
   });
   const soma = (f: (l: (typeof linhas)[number]) => number) => linhas.filter((l) => l.c.no_total).reduce((t, l) => t + f(l), 0);
   return (
@@ -85,11 +85,11 @@ function CartaoContas({ contas, todas, somas, mes, doMes }: { contas: Conta[]; t
             {linhas.map(({ c, entrou, saiu, saldo }) => (
               <tr key={c.id} onClick={() => ir(`/lancamentos?conta=${c.id}`)} className="cursor-pointer hover:bg-manso [&>td]:h-13 [&>td]:border-b [&>td]:border-linha/70 [&>td:first-child]:pl-3 [&>td:last-child]:pr-3">
                 <td><Link to={`/lancamentos?conta=${c.id}`} onClick={(e) => e.stopPropagation()} className="flex items-center gap-3"><Selo nome={c.nome} cor={c.cor} icone={c.icone} className="size-8" /><span className="truncate">{c.nome}{!c.no_total && <span className="block text-[12.5px] text-fraco">Fora do total</span>}</span></Link></td>
-                <td className="text-right"><Valor v={entrou} /></td><td className="text-right"><Valor v={saiu} /></td><td className="text-right font-semibold">{saldo && <Valor v={saldo.atual} tinta={saldo.atual < 0 ? 'saida' : 'neutra'} />}</td><td className="text-right">{saldo && <Valor v={saldo.previsto} tinta={saldo.previsto < 0 ? 'saida' : 'neutra'} />}</td>
+                <td className="text-right"><Valor v={entrou} tinta="auto" /></td><td className="text-right"><Valor v={saiu} tinta="auto" /></td><td className="text-right font-semibold">{saldo && <Valor v={saldo.atual} tinta={saldo.atual < 0 ? 'saida' : 'neutra'} />}</td><td className="text-right">{saldo && <Valor v={saldo.previsto} tinta={saldo.previsto < 0 ? 'saida' : 'neutra'} />}</td>
               </tr>
             ))}
           </tbody>
-          <tfoot><tr className="bg-manso [&>td]:h-12 [&>td:first-child]:rounded-l-xl [&>td:first-child]:pl-3 [&>td:last-child]:rounded-r-xl [&>td:last-child]:pr-3"><td>Total</td><td className="text-right"><Valor v={soma((l) => l.entrou)} /></td><td className="text-right"><Valor v={soma((l) => l.saiu)} /></td><td className="text-right font-semibold"><Valor v={soma((l) => l.saldo?.atual ?? 0)} /></td><td className="text-right"><Valor v={soma((l) => l.saldo?.previsto ?? 0)} /></td></tr></tfoot>
+          <tfoot><tr className="bg-manso [&>td]:h-12 [&>td:first-child]:rounded-l-xl [&>td:first-child]:pl-3 [&>td:last-child]:rounded-r-xl [&>td:last-child]:pr-3"><td>Total</td><td className="text-right"><Valor v={soma((l) => l.entrou)} tinta="auto" /></td><td className="text-right"><Valor v={soma((l) => l.saiu)} tinta="auto" /></td><td className="text-right font-semibold"><Valor v={soma((l) => l.saldo?.atual ?? 0)} /></td><td className="text-right"><Valor v={soma((l) => l.saldo?.previsto ?? 0)} /></td></tr></tfoot>
         </table>
       </>}
     </Cartao>
@@ -131,7 +131,7 @@ export function Inicio() {
           const d = diasEntre(h, p.vence);
           return (
             <li key={p.id} className="flex items-center gap-1 border-b border-linha/70 last:border-0">
-              <button type="button" onClick={p.tocar} className="-ml-2 flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-left hover:bg-manso"><Selo nome={p.visual.nome} cor={p.visual.cor} icone={p.visual.icone} /><span className="min-w-0 flex-1"><span className="block truncate">{p.nome}</span><span className={cx('block text-[13px]', d < 0 && p.valor < 0 ? 'text-vermelho' : 'text-fraco')}>{d < 0 ? `Venceu ${diaCurto(p.vence)}` : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : `Vence ${diaCurto(p.vence)}`}</span></span><Valor v={p.valor} tinta={p.valor > 0 ? 'entrada' : 'neutra'} /></button>
+              <button type="button" onClick={p.tocar} className="-ml-2 flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-left hover:bg-manso"><Selo nome={p.visual.nome} cor={p.visual.cor} icone={p.visual.icone} /><span className="min-w-0 flex-1"><span className="block truncate">{p.nome}</span><span className={cx('block text-[13px]', d < 0 && p.valor < 0 ? 'text-vermelho' : 'text-fraco')}>{d < 0 ? `Venceu ${diaCurto(p.vence)}` : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : `Vence ${diaCurto(p.vence)}`}</span></span><Valor v={p.valor} tinta="auto" /></button>
               <BotaoIcone nome="check_circle" rotulo={p.verbo} onClick={p.pagar} tamanho="size-6" className="text-azul-forte" />
             </li>
           );

@@ -14,6 +14,7 @@ for (const tamanho of process.argv[2] ? [process.argv[2]] : ['pc', 'celular']) {
   const botao = (n, onde = p) => onde.getByRole('button', { name: n }).first(), janela = () => p.getByRole('dialog').last(), dados = () => p.evaluate(() => JSON.parse(Object.entries(localStorage).find(([k, v]) => k !== 'espaco' && v.startsWith('{') && v.includes('"lancamentos"'))?.[1] ?? 'null'));
   const campo = (n, onde = janela()) => onde.getByLabel(n, { exact: true }), salvar = async () => { await janela().getByRole('button', { name: 'Salvar', exact: true }).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); await p.waitForTimeout(350); };
   const escolher = async (rotulo, opcao) => { await janela().getByRole('button', { name: rotulo, exact: true }).click(); await p.getByRole('option', { name: opcao }).first().click(); };
+  const foto = async (nome) => process.env.FOTOS && (await p.waitForTimeout(400), p.screenshot({ path: `${process.env.FOTOS}/${nome}-${tamanho}.png` }));
   const achar = async (t, f) => (await dados())[t].find(f);
   const passo = async (nome, f) => { try { await f(); console.log(`  ok     ${nome}`); } catch (e) { falhas++; console.log(`  FALHOU ${nome}\n         ${String(e.message).split('\n').slice(0, 6).join('\n         ')}`); await p.screenshot({ path: `${process.env.FOTOS ?? '.'}/falha-${tamanho}-${falhas}.png` }).catch(() => {}); await p.keyboard.press('Escape'); await p.keyboard.press('Escape'); } };
   console.log(tamanho);
@@ -63,6 +64,17 @@ for (const tamanho of process.argv[2] ? [process.argv[2]] : ['pc', 'celular']) {
     const ls = (await dados()).lancamentos.filter((x) => x.tipo === 'transferencia' && Math.abs(x.valor) === 5000);
     assert.equal(ls.reduce((t, x) => t + x.valor, 0), 0); assert.ok(ls.length >= 2);
   });
+  await passo('extrato: cores, barra de pendente, efetivar, e a transferência vista das duas contas', async () => {
+    const linha = (t) => p.locator('main li').filter({ hasText: t }).first(), cor = async (t) => linha(t).locator('.num').last().evaluate((e) => (e.classList.contains('text-verde') ? 'verde' : e.classList.contains('text-vermelho') ? 'vermelho' : 'neutra'));
+    await ir('/lancamentos'); await botao('Novo lançamento').click(); await janela().getByRole('tab', { name: 'Transferência' }).click();
+    await campo('Valor').pressSequentially('4321'); await janela().getByLabel(/^Descrição/).first().fill('Teste dois lados'); await escolher('Sai de', /Nubank/); await escolher('Vai para', /Reserva/); await salvar();
+    await ir('/lancamentos?conta=nubank'); assert.equal(await cor('Teste dois lados'), 'vermelho'); assert.match(await linha('Teste dois lados').innerText(), /Foi para Reserva[\s\S]*-R\$\s43,21/);
+    await ir('/lancamentos?conta=reserva'); assert.equal(await cor('Teste dois lados'), 'verde'); assert.match(await linha('Teste dois lados').innerText(), /Veio de Nubank/);
+    await ir('/lancamentos?situacao=pendentes'); const efetivar = p.getByRole('button', { name: /^Efetivar/ }).first(), nome = (await efetivar.getAttribute('aria-label')).replace('Efetivar ', '');
+    const pendentes = async () => (await dados()).lancamentos.filter((l) => l.descricao === nome && !l.efetivado_em).length, antes = await pendentes();
+    await efetivar.click(); await p.waitForTimeout(500); assert.equal(await p.getByRole('dialog').count(), 0); assert.equal(await pendentes(), antes - 1);
+    await botao('Desfazer').click(); await p.waitForTimeout(500); assert.equal(await pendentes(), antes);
+  });
   await passo('cria e edita conta, cartão, categoria, orçamento e meta', async () => {
     await ir('/contas'); await botao('Nova conta').click(); await campo('Nome').fill('Conta Teste'); await p.keyboard.press('Tab'); await campo('Saldo inicial').pressSequentially('100000'); await salvar();
     assert.equal((await achar('contas', (c) => c.nome === 'Conta Teste')).saldo_inicial, 100000);
@@ -99,13 +111,24 @@ for (const tamanho of process.argv[2] ? [process.argv[2]] : ['pc', 'celular']) {
     assert.deepEqual((({ valor, origem }) => [valor, origem])(await achar('lancamentos', (x) => x.descricao === 'Aluguel do Marcos')), [15000, 'notificacao']);
     await p.getByText('Marcos Lima').waitFor({ state: 'detached' });
   });
+  const cab = 'Descrição,Valor,Encargos,Lançamento,Vencimento,Efetivação,Recorrência,Parcela,Parcelas,Categoria,Subcategoria,Cartão,Conta,Observações,Tags', arq = (linhas) => ({ name: 'despesas.csv', mimeType: 'text/csv', buffer: Buffer.from([cab, ...linhas].join('\n')) });
   await passo('importa do Minhas Finanças, não repete e desfaz', async () => {
-    const cab = 'Descrição,Valor,Encargos,Lançamento,Vencimento,Efetivação,Recorrência,Parcela,Parcelas,Categoria,Subcategoria,Cartão,Conta,Observações,Tags', arq = (linhas) => ({ name: 'despesas.csv', mimeType: 'text/csv', buffer: Buffer.from([cab, ...linhas].join('\n')) });
     const linhas = ['Importada um,10.50,0,01/12/2026 8:00,01/12/2026,01/12/2026,Nenhuma,0,0,Alimentação,Café,-,Nubank,,', 'Importada dois,20,0,02/12/2026 8:00,02/12/2026,-,Nenhuma,0,0,Nova Categoria,-,-,Banco Novo,,'], quantas = async () => (await dados()).lancamentos.filter((l) => l.descricao.startsWith('Importada')).length;
     const trazer = async () => { await ir('/importar'); await p.locator('input[type=file]').setInputFiles(arq(linhas)); await botao('Continuar').click(); };
     await trazer(); await botao('Importar 2 lançamentos').click(); await p.getByText('2 lançamentos importados').waitFor(); assert.equal(await quantas(), 2);
     await trazer(); await p.getByText('Já importado').first().waitFor(); assert.ok(await p.getByRole('button', { name: /^Importar 0/ }).isDisabled());
     await ir('/importar'); await botao('Desfazer').click(); await janela().getByRole('button', { name: 'Desfazer importação' }).click(); await p.waitForTimeout(900); assert.equal(await quantas(), 0);
+  });
+  await passo('move a conta para outro espaço, importa sem criar de novo, e traz de volta', async () => {
+    const mover = async (para) => { await ir('/contas'); await p.getByRole('button', { name: 'Opções de Itaú' }).click(); await p.getByRole('menuitem', { name: 'Mover para outro espaço' }).click(); await janela().getByText(`para ${para}`).first().waitFor(); await foto('mover-conta'); await botao(`Mover para ${para}`).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); };
+    const daConta = async () => { const d = await dados(), ls = d.lancamentos.filter((l) => l.conta_id === 'itau'); return { n: ls.length, soma: ls.reduce((t, l) => t + l.valor, 0), espacos: [...new Set([...ls, ...d.series.filter((x) => x.conta_id === 'itau'), ...d.contas.filter((c) => c.id === 'itau')].map((x) => x.espaco_id))], nomes: ls.map((l) => d.categorias.find((c) => c.id === l.categoria_id)?.nome).sort().join() }; };
+    const antes = await daConta(); await mover('Pessoal');
+    assert.deepEqual(await daConta(), { ...antes, espacos: ['pessoal'] }); assert.equal(await p.getByRole('heading', { name: 'Itaú', exact: true }).count(), 0);
+    const linhas = ['Itaú', 'Nubank'].map((c, i) => `Importada ${i + 3},1${i}.50,0,01/12/2026 8:00,01/12/2026,01/12/2026,Nenhuma,0,0,Alimentação,Café,-,${c},,`);
+    await ir('/importar'); await p.locator('input[type=file]').setInputFiles(arq(linhas)); await p.getByText('Esta conta está no espaço Pessoal').waitFor(); await foto('importar-conta-de-fora'); await botao('Continuar').click(); await botao('Importar 1 lançamento').waitFor();
+    await p.evaluate(() => localStorage.setItem('espaco', 'pessoal')); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor(); await foto('conta-no-outro-espaco');
+    await mover('Família'); assert.deepEqual(await daConta(), { ...antes, espacos: ['familia'] });
+    await p.evaluate(() => localStorage.setItem('espaco', 'familia')); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor();
   });
   await passo('sem internet: lança, guarda na fila, e envia quando a conexão volta', async () => {
     await ir('/lancamentos'); await ctx.setOffline(true); await p.waitForTimeout(300);

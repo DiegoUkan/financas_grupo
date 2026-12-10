@@ -15,6 +15,7 @@ import { Icone } from '../ui/Icone.tsx';
 import { Confirmar, Janela } from '../ui/Janela.tsx';
 import { nomeDaCor } from '../ui/nomes.ts';
 import { Botao, Cartao, cx, Erro, Etiqueta, MenuMais, Osso, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
+import { MoverConta } from './MoverConta.tsx';
 
 export const NOMES_CONTA: Record<TipoConta, string> = { corrente: 'Conta corrente', poupanca: 'Poupança', dinheiro: 'Dinheiro', investimento: 'Investimento', beneficio: 'Vale ou benefício', cartao: 'Cartão de crédito', outro: 'Outra' };
 
@@ -121,8 +122,8 @@ export function RemoverConta({ conta, aoFechar }: { conta: Conta; aoFechar: () =
 }
 
 export function Contas() {
-  const { contas, todas, isPending, error, refetch } = useContas(), somas = useSomas(), gravar = useGravar(), [p, setP] = useSearchParams(), ir = useNavigate(), { abrir, pessoa } = useSessao();
-  const [janela, setJanela] = useState<{ tipo: 'form' | 'ajustar' | 'remover'; conta?: Conta } | null>(() => (p.get('nova') ? { tipo: 'form' } : null)), [arquivadas, setArquivadas] = useState(false);
+  const { contas, todas, isPending, error, refetch } = useContas(), somas = useSomas(), gravar = useGravar(), [p, setP] = useSearchParams(), ir = useNavigate(), { abrir, pessoa, espacos } = useSessao();
+  const [janela, setJanela] = useState<{ tipo: 'form' | 'ajustar' | 'mover' | 'remover'; conta?: Conta } | null>(() => (p.get('nova') ? { tipo: 'form' } : null)), [arquivadas, setArquivadas] = useState(false);
   const fechar = () => { setJanela(null); if (p.get('nova')) setP({}, { replace: true }); };
   const saldo = (c: Conta) => (somas.data ? saldoDaConta(c, somas.data, todas) : null), guardadas = todas.filter((c) => c.arquivada && c.tipo !== 'cartao');
   const mostrar = arquivadas ? guardadas : contas, somar = (k: 'atual' | 'previsto') => contas.filter((c) => c.no_total).reduce((t, c) => t + (saldo(c)?.[k] ?? 0), 0);
@@ -140,6 +141,7 @@ export function Contas() {
                   <MenuMais rotulo={`Opções de ${c.nome}`} itens={c.arquivada ? [{ nome: 'Desarquivar', icone: 'unarchive', acao: () => { gravar([atualizar('contas', { ...c, arquivada: false })], `${c.nome} voltou`).catch(() => {}); } }] : [
                     { nome: 'Editar', icone: 'edit', acao: () => setJanela({ tipo: 'form', conta: c }) }, { nome: 'Ajustar saldo', icone: 'contrast', acao: () => setJanela({ tipo: 'ajustar', conta: c }) },
                     { nome: 'Nova despesa', icone: 'remove', acao: () => abrir({ janela: 'lancamento', tipo: 'despesa', conta_id: c.id }) }, { nome: 'Nova receita', icone: 'add', acao: () => abrir({ janela: 'lancamento', tipo: 'receita', conta_id: c.id }) }, 'linha',
+                    espacos.length > 1 && { nome: 'Mover para outro espaço', icone: 'swap_horiz', acao: () => setJanela({ tipo: 'mover', conta: c }) },
                     { nome: 'Excluir ou arquivar', icone: 'delete', perigo: true, acao: () => setJanela({ tipo: 'remover', conta: c }) },
                   ]} /></div>
                 <dl className="mt-3 grid grid-cols-2 px-5"><div className="flex flex-col"><dt className="text-[13.5px] text-fraco">Saldo atual</dt><dd>{s ? <Valor v={s.atual} tinta={s.atual < 0 ? 'saida' : 'neutra'} className="text-xl font-semibold" /> : <Osso className="h-6 w-24" />}</dd></div><div className="flex flex-col items-end justify-between"><dt className="text-[13.5px] text-fraco">Previsto</dt><dd>{s && <Valor v={s.previsto} tinta={s.previsto < 0 ? 'saida' : 'neutra'} />}</dd></div></dl>
@@ -153,6 +155,7 @@ export function Contas() {
       {!arquivadas && !isPending && <button type="button" onClick={() => ir('/cartoes')} className="flex min-h-12 items-center gap-3 self-start rounded-full px-4 text-fraco hover:bg-papel"><Icone nome="credit_card" />Cartões de crédito ficam na tela Cartões<Icone nome="chevron_right" /></button>}
       {janela?.tipo === 'form' && <FormConta conta={janela.conta} aoFechar={fechar} />}
       {janela?.tipo === 'ajustar' && <AjustarSaldo conta={janela.conta!} atual={(saldo(janela.conta!)?.atual ?? 0)} aoFechar={fechar} />}
+      {janela?.tipo === 'mover' && <MoverConta conta={janela.conta!} aoFechar={fechar} />}
       {janela?.tipo === 'remover' && <RemoverConta conta={janela.conta!} aoFechar={fechar} />}
     </Tela>
   );

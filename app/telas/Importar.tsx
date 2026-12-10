@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { diaCurto, nomeDoMes } from '../../dominio/mes.ts';
 import { TIPOS_CONTA, type Importacao, type Lancamento, type TipoConta } from '../../dominio/tipos.ts';
 import { combinar } from '../../importacao/minhas-financas.ts';
-import { acharConta, conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, tipoProvavel, type Destino, type Item } from '../../importacao/preparar.ts';
+import { acharConta, conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, semContas, tipoProvavel, type Destino, type Item } from '../../importacao/preparar.ts';
 import { Tela } from '../casca/Tela.tsx';
 import { useContas, useContexto, useGravar, useLista } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
@@ -17,7 +17,7 @@ import { Abas, Botao, Cartao, cx, Erro, Etiqueta, Fichas, Ossos, Selo, Valor, Va
 import { NOMES_CONTA, QuemVe } from './Contas.tsx';
 
 type Passo = 'arquivos' | 'contas' | 'conferir' | 'gravando' | 'pronto';
-const PASSOS = ['Arquivos', 'Contas', 'Conferir'];
+const PASSOS = ['Arquivos', 'Contas', 'Conferir'], NAO = 'nao-importar';
 
 function Trilha({ passo }: { passo: Passo }) {
   const atual = passo === 'arquivos' ? 0 : passo === 'contas' ? 1 : 2;
@@ -27,8 +27,8 @@ function Trilha({ passo }: { passo: Passo }) {
 }
 
 export function Importar() {
-  const { espaco } = useSessao(), s = useServidor(), cache = useQueryClient(), { contas, todas } = useContas(), categorias = useLista('categorias'), series = useLista('series'), feitas = useLista('importacoes'), ctx = useContexto(), gravar = useGravar(), entrada = useRef<HTMLInputElement>(null);
-  const [passo, setPasso] = useState<Passo>('arquivos'), [nomes, setNomes] = useState<string[]>([]), [itens, setItens] = useState<Item[]>([]), [existentes, setExistentes] = useState<Lancamento[]>([]), [destinos, setDestinos] = useState<Record<string, Destino>>({}), [tipos, setTipos] = useState<Record<string, 'receita' | 'despesa'>>({}), [fora, setFora] = useState<Set<string>>(new Set());
+  const { espaco, espacos } = useSessao(), s = useServidor(), cache = useQueryClient(), { contas, todas } = useContas(), categorias = useLista('categorias'), series = useLista('series'), feitas = useLista('importacoes'), ctx = useContexto(), gravar = useGravar(), entrada = useRef<HTMLInputElement>(null);
+  const [passo, setPasso] = useState<Passo>('arquivos'), [nomes, setNomes] = useState<string[]>([]), [doArquivo, setDoArquivo] = useState<Item[]>([]), [naoVai, setNaoVai] = useState<Set<string>>(new Set()), [noutro, setNoutro] = useState<Record<string, string>>({}), itens = useMemo(() => semContas(doArquivo, naoVai), [doArquivo, naoVai]), [existentes, setExistentes] = useState<Lancamento[]>([]), [destinos, setDestinos] = useState<Record<string, Destino>>({}), [tipos, setTipos] = useState<Record<string, 'receita' | 'despesa'>>({}), [fora, setFora] = useState<Set<string>>(new Set());
   const [compartilhado, setCompartilhado] = useState(true), [completar, setCompletar] = useState(true), [repetirFixas, setRepetirFixas] = useState(true), [aba, setAba] = useState<'duvidas' | 'todos'>('duvidas'), [erro, setErro] = useState<unknown>(null), [sobre, setSobre] = useState(false), [feito, setFeito] = useState(0), [resultado, setResultado] = useState<{ criados: number; repetidos: number; id: string } | null>(null), [desfazer, setDesfazer] = useState<Importacao | null>(null), [ocupado, setOcupado] = useState(false);
 
   async function ler(arquivos: File[]) {
@@ -41,9 +41,13 @@ export function Importar() {
       // Procura pelas duas datas: a mesma fatura pode ter sido lançada em outro dia, fora do período deste arquivo.
       const buscar = (por: 'lancado_em' | 'caixa_em', datas: string[]) => { datas.sort(); return s.lancamentos(espaco.id, { de: datas[0]!, ate: datas.at(-1)!, por }); };
       const ls = [...new Map((await Promise.all([buscar('lancado_em', lidos.map((i) => i.lancado_em)), buscar('caixa_em', lidos.map((i) => i.efetivado_em ?? i.vence_em))])).flat().map((l) => [l.id, l])).values()];
+      // A conta que está em outro espaço não deve ser criada de novo aqui.
+      const deFora = (await Promise.all(espacos.filter((e) => e.id !== espaco.id).map(async (e) => (await s.listar('contas', e.id)).map((c) => ({ c, espaco: e.nome }))))).flat();
       const contasDoArquivo = [...new Set(lidos.flatMap((i) => [i.conta, ...(i.conta_destino ? [i.conta_destino] : [])]))];
-      setNomes(csv.map((a) => a.name)); setItens(lidos); setExistentes(ls); setTipos({}); setFora(new Set());
+      setNomes(csv.map((a) => a.name)); setDoArquivo(lidos); setExistentes(ls); setTipos({}); setFora(new Set());
       setDestinos(Object.fromEntries(contasDoArquivo.map((n) => { const c = acharConta(n, contas); return [n, c ? { id: c.id } : { nova: tipoProvavel(n), saldoHoje: null }]; })));
+      const achadas = Object.fromEntries(contasDoArquivo.flatMap((n) => { const x = !acharConta(n, contas) && acharConta(n, deFora.map((d) => d.c)); return x ? [[n, deFora.find((d) => d.c === x)!.espaco]] : []; }));
+      setNoutro(achadas); setNaoVai(new Set(Object.keys(achadas)));
       setPasso('contas');
     } catch (e) { setErro(e); }
   }
@@ -55,7 +59,7 @@ export function Importar() {
   const alternar = (i: Item) => setFora((f) => { const n = new Set(f), k = situacao.has(i.chave) ? `+${i.chave}` : i.chave; if (!n.delete(k)) n.add(k); return n; });
   const tipoDe = (i: Item) => tipos[i.chave] ?? (i.tipo === 'indefinido' ? null : i.tipo), vao = itens.filter(entra), duvidas = itens.filter((i) => situacao.get(i.chave) !== 'repetido' && (i.confirmar || situacao.get(i.chave) === 'parecido')), semTipo = vao.filter((i) => tipoDe(i) === null).length, repetidos = itens.filter((i) => situacao.get(i.chave) === 'repetido').length, naFatura = itens.filter((i) => situacao.get(i.chave) === 'fatura'), semTransferencias = Object.keys(destinos).length > 1 && !itens.some((i) => i.tipo === 'transferencia');
   // Estorno é despesa com valor positivo: mantém o sinal e abate o total.
-  const vencimentos = itens.map((i) => i.vence_em).sort();
+  const vencimentos = doArquivo.map((i) => i.vence_em).sort();
   const valorDe = (i: Item) => (tipoDe(i) === 'despesa' && i.tipo !== 'despesa' ? -Math.abs(i.valor) : tipoDe(i) === 'despesa' || tipoDe(i) === 'pagamento_fatura' ? i.valor : Math.abs(i.valor));
   const soma = (t: string) => Math.abs(vao.filter((i) => tipoDe(i) === t).reduce((x, i) => x + valorDe(i), 0));
   const pronto = (i: Item): Item => { const t = tipoDe(i); return !t || t === i.tipo ? i : { ...i, tipo: t, valor: t === 'despesa' ? -Math.abs(i.valor) : Math.abs(i.valor) }; };
@@ -67,7 +71,7 @@ export function Importar() {
     setErro(null); setPasso('gravando'); setFeito(0);
     const importacaoId = novoId();
     try {
-      const p = montar([...vao.map(pronto), ...extras], { arquivo: itens.map(pronto), espacoId: espaco.id, ctx, importacaoId, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
+      const p = montar([...vao.map(pronto), ...extras], { arquivo: doArquivo.map(pronto), espacoId: espaco.id, outrosEspacos: espacos.filter((e) => e.id !== espaco.id).map((e) => e.id), ctx, importacaoId, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
       const registro: Importacao = { id: importacaoId, espaco_id: espaco.id, dono_id: ctx.pessoaId, arquivo: nomes.join(', ').slice(0, 200), criados: 0, repetidos, situacao: 'em_andamento' }, base = [criar('importacoes', registro), ...p.contas.map((c) => criar('contas', c)), ...p.categorias.map((c) => criar('categorias', c)), ...p.series.map((x) => criar('series', x))];
       for (let i = 0; i < base.length; i += POR_GRAVACAO) await gravar(base.slice(i, i + POR_GRAVACAO));
       const lotes = emLotes(p.grupos, POR_GRAVACAO), total = p.grupos.flat().length;
@@ -120,23 +124,24 @@ export function Importar() {
       </>}
 
       {passo === 'contas' && <>
-        <Cartao titulo="Para onde vai cada conta" sub={`${nomes.length === 1 ? nomes[0] : `${nomes.length} arquivos`}: ${itens.length === 1 ? '1 lançamento' : `${itens.length} lançamentos`} com vencimento de ${diaCurto(vencimentos[0]!, '')} a ${diaCurto(vencimentos.at(-1)!, '')}`}>
+        <Cartao titulo="Para onde vai cada conta" sub={`${nomes.length === 1 ? nomes[0] : `${nomes.length} arquivos`}: ${doArquivo.length === 1 ? '1 lançamento' : `${doArquivo.length} lançamentos`} com vencimento de ${diaCurto(vencimentos[0]!, '')} a ${diaCurto(vencimentos.at(-1)!, '')}`}>
           <ul className="flex flex-col">{Object.entries(destinos).map(([nome, d]) => {
-            const nova = 'nova' in d, n = itens.filter((i) => i.conta === nome || i.conta_destino === nome).length;
+            const nao = naoVai.has(nome), nova = !nao && 'nova' in d, n = doArquivo.filter((i) => i.conta === nome || i.conta_destino === nome).length;
             return (
               <li key={nome} className="flex flex-col gap-3 border-b border-linha/70 py-4 last:border-0">
-                <div className="flex items-center gap-3"><Selo nome={nome} cor={contas.find((c) => !nova && c.id === d.id)?.cor ?? acharConta(nome, contas)?.cor ?? '#546e7a'} /><div><h3 className="font-medium">{nome}</h3><p className="text-[13.5px] text-fraco">{n === 1 ? '1 lançamento' : `${n} lançamentos`}</p></div></div>
+                <div className="flex items-center gap-3"><Selo nome={nome} cor={contas.find((c) => 'id' in d && c.id === d.id)?.cor ?? acharConta(nome, contas)?.cor ?? '#546e7a'} /><div><h3 className="font-medium">{nome}</h3><p className="text-[13.5px] text-fraco">{n === 1 ? '1 lançamento' : `${n} lançamentos`}</p></div></div>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <Escolha rotulo="Usar" valor={nova ? null : d.id} mudar={(id) => setDestinos((x) => ({ ...x, [nome]: id ? { id } : { nova: tipoProvavel(nome), saldoHoje: null } }))} opcoes={contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone }))} semNada="Criar conta nova" vazio="Criar conta nova" />
+                  <Escolha rotulo="Usar" valor={nao ? NAO : 'id' in d ? d.id : null} mudar={(id) => { setNaoVai((x) => { const y = new Set(x); if (id === NAO) y.add(nome); else y.delete(nome); return y; }); if (id !== NAO) setDestinos((x) => ({ ...x, [nome]: id ? { id } : { nova: tipoProvavel(nome), saldoHoje: null } })); }} opcoes={[...contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone })), { id: NAO, nome: 'Não importar', cor: '#8a94a6' }]} semNada="Criar conta nova" vazio="Criar conta nova" />
                   {nova && <Escolha simples rotulo="Tipo" valor={d.nova} mudar={(t) => setDestinos((x) => ({ ...x, [nome]: { ...d, nova: t as TipoConta } }))} opcoes={TIPOS_CONTA.filter((t) => t !== 'cartao').map((t) => ({ id: t, nome: NOMES_CONTA[t] }))} />}
                 </div>
+                {nao && noutro[nome] && <p className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="info" className="size-5 shrink-0" /><span>Esta conta está no espaço {noutro[nome]}. Para importar o que é dela, abra esse espaço e envie o mesmo arquivo.</span></p>}
                 {nova && <Dinheiro rotulo="Quanto há nela hoje" valor={d.saldoHoje ?? 0} mudar={(v) => setDestinos((x) => ({ ...x, [nome]: { ...d, saldoHoje: v } }))} negativo dica={d.saldoHoje === null ? 'Sem preencher, o saldo será só a soma do que for importado.' : 'O saldo de hoje vai ficar igual a este valor.'} />}
               </li>
             );
           })}</ul>
-          {Object.values(destinos).some((d) => 'nova' in d) && <div className="pt-3"><QuemVe oque="as contas novas" compartilhado={compartilhado} mudar={setCompartilhado} /></div>}
+          {Object.entries(destinos).some(([n, d]) => 'nova' in d && !naoVai.has(n)) && <div className="pt-3"><QuemVe oque="as contas novas" compartilhado={compartilhado} mudar={setCompartilhado} /></div>}
         </Cartao>
-        <div className="flex justify-between gap-2"><Botao variante="texto" onClick={() => setPasso('arquivos')}>Voltar</Botao><Botao onClick={() => { setPasso('conferir'); setAba('duvidas'); scrollTo(0, 0); }}>Continuar</Botao></div>
+        <div className="flex justify-between gap-2"><Botao variante="texto" onClick={() => setPasso('arquivos')}>Voltar</Botao><Botao disabled={!itens.length} onClick={() => { setPasso('conferir'); setAba('duvidas'); scrollTo(0, 0); }}>Continuar</Botao></div>
       </>}
 
       {passo === 'conferir' && <>

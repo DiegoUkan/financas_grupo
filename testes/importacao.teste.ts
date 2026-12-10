@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { centavos, dataIso, datasCalculadas } from '../dominio/lancamento.ts';
 import { combinar, corrigirAcentos, lerDespesas } from '../importacao/minhas-financas.ts';
 import type { Lancamento } from '../dominio/tipos.ts';
-import { conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, type Item } from '../importacao/preparar.ts';
+import { conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, semContas, type Item } from '../importacao/preparar.ts';
 
 const CAB = 'Descrição,Valor,Encargos,Lançamento,Vencimento,Efetivação,Recorrência,Parcela,Parcelas,Categoria,Subcategoria,Cartão,Conta,Observações,Tags';
 const DESPESAS = [CAB,
@@ -217,4 +217,11 @@ test('lotes nunca separam os dois lados de uma transferência', () => {
   const g = Array.from({ length: 30 }, (_, i) => Array.from({ length: (i % 3) + 1 }, () => ({ grupo_id: String(i) }) as Lancamento)), lotes = emLotes(g, 7);
   assert.ok(lotes.every((l) => l.length <= 7) && lotes.flat().length === g.flat().length);
   for (const x of g) assert.equal(lotes.filter((l) => l.some((y) => y.grupo_id === x[0]!.grupo_id)).length, 1);
+});
+
+test('conta movida de espaço: fica de fora aqui, e lá a fixa dela não é criada de novo', () => {
+  const itens = marcar(combinar(EXTRATO, DESPESAS)).filter((i) => i.tipo !== 'indefinido'), antes = preparar(itens), banco = antes.contas.find((c) => c.nome === 'Banco A')!;
+  const aqui = semContas(itens, new Set(['Reserva'])); assert.ok(aqui.length < itens.length && aqui.every((i) => i.conta !== 'Reserva' && i.conta_destino !== 'Reserva'));
+  const la = { espacoId: 'loja', contas: [{ ...banco, espaco_id: 'loja' }], series: antes.series.map((s) => ({ ...s, espaco_id: 'loja' })), destinos: { 'Banco A': { id: banco.id }, Reserva: { nova: 'poupanca' as const } } };
+  assert.ok(antes.series.length > 1); assert.equal(preparar(itens, { ...la, outrosEspacos: ['fam'] }).series.length, 0); assert.equal(preparar(itens, la).series.length, antes.series.length);
 });
