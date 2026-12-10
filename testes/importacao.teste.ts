@@ -8,23 +8,23 @@ import { conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, t
 
 const CAB = 'Descrição,Valor,Encargos,Lançamento,Vencimento,Efetivação,Recorrência,Parcela,Parcelas,Categoria,Subcategoria,Cartão,Conta,Observações,Tags';
 const DESPESAS = [CAB,
-  'Sofá  3/8,200,0,13/05/2026 10:21,10/12/2026,-,Parcelada (mensal),3,8,Moradia,Mobília,-,Banco A,,Sala',
+  'Sofá  3/8,200,0,12/05/2026 8:05,10/12/2026,-,Parcelada (mensal),3,8,Moradia,Mobília,-,Banco A,,Sala',
   'Café,0.85,0,08/12/2026 8:01,08/12/2026,08/12/2026,Nenhuma,0,0,Alimentação,Café,-,Banco A,,',
   'Café,0.85,0,08/12/2026 9:30,08/12/2026,08/12/2026,Nenhuma,0,0,Alimentação,Café,-,Banco A,,',
-  'Posto,122.16,0,04/12/2026 18:35,04/12/2026,04/12/2026,Nenhuma,0,0,Carro,Combustível,-,Banco A,,',
-  'Posto,320,0,04/12/2026 18:35,04/12/2026,04/12/2026,Nenhuma,0,0,Carro,Manutenção,-,Banco A,,',
+  'Posto,111.50,0,07/12/2026 9:20,07/12/2026,07/12/2026,Nenhuma,0,0,Carro,Combustível,-,Banco A,,',
+  'Posto,320,0,07/12/2026 9:20,07/12/2026,07/12/2026,Nenhuma,0,0,Carro,Manutenção,-,Banco A,,',
   'Cartão A,900.10,0,02/12/2026 9:53,02/12/2026,02/12/2026,Nenhuma,0,0,-,-,Cartão A,Banco A,,',
   'Luz,100,2.50,01/11/2026 9:53,15/11/2026,-,Fixa mensal,0,0,Moradia,Fixas,-,Banco A,,',
 ].join('\r\n');
 const EXTRATO = [
-  'Salário,2000,14/10/2024,30/12/2026,,Fixa mensal,Salário,Banco A,,,',
-  'Reserva,400,02/07/2025,28/12/2026,,,,Banco A ➞ Reserva,,,',
-  'Sofá 3/8,200,13/05/2026,10/12/2026,,Moradia,Mobília,Banco A,,,',
+  'Salário,2000,06/11/2024,30/12/2026,,Fixa mensal,Salário,Banco A,,,',
+  'Reserva,400,05/03/2025,28/12/2026,,,,Banco A ➞ Reserva,,,',
+  'Sofá 3/8,200,12/05/2026,10/12/2026,,Moradia,Mobília,Banco A,,,',
   'Café,0.85,08/12/2026,08/12/2026,08/12/2026,Alimentação,Café,Banco A,,,',
   'Café,0.85,08/12/2026,08/12/2026,08/12/2026,Alimentação,Café,Banco A,,,',
-  'Posto,442.16,04/12/2026,04/12/2026,04/12/2026,Carro,Combustível,Banco A,,,#Posto',
+  'Posto,431.50,07/12/2026,07/12/2026,07/12/2026,Carro,Combustível,Banco A,,,#Posto',
   'Cartão A,900.1,02/12/2026,02/12/2026,02/12/2026,,,Banco A,,,',
-  'Salário,1900,14/10/2024,30/01/2027,,Fixa mensal,Salário,Banco A,,,',
+  'Salário,1900,06/11/2024,30/01/2027,,Fixa mensal,Salário,Banco A,,,',
 ].join('\n');
 
 test('dinheiro vira centavos sem erro de arredondamento', () => {
@@ -60,7 +60,7 @@ test('junta extrato e despesas sem duplicar nem perder nada', () => {
   assert.equal(r.filter((i) => i.descricao === 'Café').length, 2);
   const posto = r.filter((i) => i.descricao === 'Posto');
   assert.equal(posto.length, 1);
-  assert.deepEqual(posto[0]!.divisao!.map((p) => [p.valor, p.subcategoria]), [[-12216, 'Combustível'], [-32000, 'Manutenção']]);
+  assert.deepEqual(posto[0]!.divisao!.map((p) => [p.valor, p.subcategoria]), [[-11150, 'Combustível'], [-32000, 'Manutenção']]);
   assert.deepEqual(r.find((i) => i.descricao === 'Sofá'), { ...lerDespesas(DESPESAS)[0], parcela: 3, parcelas: 8 });
   assert.equal(r.find((i) => i.descricao === 'Luz')!.valor, -10250); // só nas despesas, com encargos
   assert.deepEqual(de('indefinido').map((i) => i.vence_em), ['2027-01-30']); // mês sem despesas: não chuta
@@ -72,7 +72,7 @@ test('só o extrato: não inventa entrada nem saída', () => {
 
 // Da leitura até o que é gravado.
 const CTX = () => { let n = 0; return { pessoaId: 'ana', novoId: () => `id${++n}` }; };
-const preparar = (itens: Item[], mais: Partial<Parameters<typeof montar>[1]> = {}) => montar(itens, { espacoId: 'fam', ctx: CTX(), importacaoId: 'imp', contas: [], categorias: [], series: [], destinos: { 'Banco A': { nova: 'corrente' }, Reserva: { nova: 'poupanca' } }, compartilhado: true, repetirFixas: true, ...mais });
+const preparar = (itens: Item[], mais: Partial<Parameters<typeof montar>[1]> = {}) => montar(itens, { espacoId: 'fam', ctx: CTX(), importacaoId: 'imp', contas: [], categorias: [], series: [], destinos: { 'Banco A': { nova: 'corrente' }, Reserva: { nova: 'poupanca' } }, compartilhado: true, repetirFixas: true, hoje: '2026-12-10', ...mais });
 
 test('importar de novo não repete, e compras iguais no mesmo dia continuam sendo duas', () => {
   const a = marcar(combinar(EXTRATO, DESPESAS)), b = marcar(combinar(EXTRATO, DESPESAS));
@@ -105,14 +105,14 @@ test('monta contas, categorias, parcelas e saldo de hoje', () => {
   const t = ls.filter((l) => l.tipo === 'transferencia');
   assert.deepEqual([t.length, t.reduce((x, l) => x + l.valor, 0), new Set(t.map((l) => l.grupo_id)).size], [2, 0, 1]);
   // Trazer o mês seguinte depois não repete as parcelas que o app completou.
-  const proximo = marcar(lerDespesas([CAB, 'Sofá  4/8,200,0,13/05/2026 10:21,10/01/2027,-,Parcelada (mensal),4,8,Moradia,Mobília,-,Banco A,,Sala'].join('\n')));
+  const proximo = marcar(lerDespesas([CAB, 'Sofá  4/8,200,0,12/05/2026 8:05,10/01/2027,-,Parcelada (mensal),4,8,Moradia,Mobília,-,Banco A,,Sala'].join('\n')));
   assert.equal(conferir(proximo, ls, () => null).get(proximo[0]!.chave), 'repetido');
 });
 
 // Modelo com 12 colunas e sem cabeçalho: compras do cartão uma a uma, sem a fatura.
 const DETALHADO = [
-  '"Sofá  3/8","200.00","13/05/2026","10/12/2026","","Moradia","Mobília","Banco A","","","","Sofá"',
-  '"Posto","442.16","04/12/2026","04/12/2026","04/12/2026","Carro","Combustível","Banco A","","","#Posto","Posto"',
+  '"Sofá  3/8","200.00","12/05/2026","10/12/2026","","Moradia","Mobília","Banco A","","","","Sofá"',
+  '"Posto","431.50","07/12/2026","07/12/2026","07/12/2026","Carro","Combustível","Banco A","","","#Posto","Posto"',
   '"Padaria","600.10","05/11/2026","02/12/2026","02/12/2026","Alimentação","Café","Banco A","","Cartão A","","PAD 01"',
   '"Fone  2/4","350.00","20/10/2026","02/12/2026","02/12/2026","Compras","Outros","Banco A","","Cartão A","","Fone"',
   '"Compra cancelada","-50.00","06/11/2026","02/12/2026","02/12/2026","Compras","Estornos","Banco A","","Cartão A","","Compra cancelada"',
@@ -153,7 +153,50 @@ test('fatura já importada: as compras dela ficam de fora, e o contrário també
   const agora = marcar(lerTudo([DETALHADO])), s = conferir(agora, p.grupos.flat(), () => banco), de = (d: string) => s.get(agora.find((i) => i.descricao === d)!.chave);
   assert.deepEqual(['Sofá', 'Posto', 'Padaria', 'Fone', 'Compra cancelada', 'Desistida'].map(de), ['repetido', 'repetido', 'fatura', 'fatura', 'fatura', undefined]);
   const q = preparar(agora), bancoQ = q.contas[0]!.id, fatura = antes.find((i) => i.tipo === 'pagamento_fatura')!;
-  assert.equal(conferir([fatura], q.grupos.flat(), () => bancoQ).get(fatura.chave), 'parecido');
+  assert.equal(conferir([fatura], q.grupos.flat(), () => bancoQ).get(fatura.chave), 'repetido', 'mesmo total das compras');
+  assert.equal(conferir([{ ...fatura, valor: -80000 }], q.grupos.flat(), () => bancoQ).get(fatura.chave), 'parecido', 'total diferente: a pessoa decide');
+});
+
+test('extrato geral depois das despesas e receitas: só as transferências são novas', () => {
+  const receitas = '"Salário","2000.00","06/11/2024","28/12/2026","","Fixa mensal","Salário","Banco A","","","",""';
+  const r = juntarArquivos([DETALHADO, receitas], ['Despesas.csv', 'Receitas.csv']), p = preparar(marcar(combinar(r.extrato, r.despesas, r.tipadas))), banco = p.contas.find((c) => c.nome === 'Banco A')!.id;
+  const extrato = [
+    'Salário,2000,06/11/2024,28/12/2026,,Fixa mensal,Salário,Banco A,,,',
+    'Posto,431.50,07/12/2026,07/12/2026,07/12/2026,Carro,Combustível,Banco A,,,#Posto',
+    'Cartão A,900.1,02/12/2026,02/12/2026,02/12/2026,,,Banco A,,,',
+    'Cartão A,30,02/11/2026,02/11/2026,02/11/2026,,,Banco A,,,',
+    'Reserva,350,05/03/2025,25/11/2026,25/11/2026,,,Banco A ➞ Reserva,,,',
+  ].join('\n');
+  const itens = marcar(combinar(extrato, null)), s = conferir(itens, p.grupos.flat(), (n) => (n === 'Banco A' ? banco : null));
+  assert.deepEqual(itens.filter((i) => !s.has(i.chave)).map((i) => [i.tipo, i.descricao]), [['transferencia', 'Reserva']]);
+});
+
+test('arquivo de transferências: lê o destino, junta com os outros e não repete o que o extrato também traz', () => {
+  const linha = (nome: string, valor: string, dia: string, de: string, para: string) => `"${nome}","${valor}","05/03/2025","${dia}","${dia}","","","${de}","${para}","","",""`;
+  const transferencias = [linha('Reserva', '350.00', '25/11/2026', 'Banco A', 'Reserva'), linha('Faltou', '50.00', '29/11/2026', 'Reserva', 'Banco A'), linha('Roupas  3/3', '30.00', '29/11/2026', 'Banco A', 'Reserva')].join('\n');
+  const so = lerTudo([transferencias], ['Transferências (2).csv']);
+  assert.deepEqual(so.map((i) => [i.tipo, i.conta, i.conta_destino, i.valor, i.confirmar]), [['transferencia', 'Banco A', 'Reserva', -35000, false], ['transferencia', 'Reserva', 'Banco A', -5000, false], ['transferencia', 'Banco A', 'Reserva', -3000, false]]);
+  const extrato = 'Reserva,350,05/03/2025,25/11/2026,25/11/2026,,,Banco A ➞ Reserva,,,', juntos = lerTudo([DETALHADO, transferencias, extrato], ['Despesas.csv', 'Transferências.csv', 'Extrato.csv']);
+  assert.equal(juntos.filter((i) => i.tipo === 'transferencia').length, 3);
+  const gravado = preparar(marcar(juntos)), banco = gravado.contas.find((c) => c.nome === 'Banco A')!.id, reserva = gravado.contas.find((c) => c.nome === 'Reserva')!.id;
+  const saldo = (id: string) => gravado.grupos.flat().filter((l) => l.conta_id === id && l.tipo === 'transferencia').reduce((t, l) => t + l.valor, 0);
+  assert.deepEqual([saldo(banco), saldo(reserva)], [-33000, 33000]);
+  assert.ok(gravado.grupos.flat().some((l) => l.descricao === 'Roupas 3/3'));
+  // Importar depois, em outro modelo, é reconhecido como a mesma transferência.
+  const depois = marcar(lerTudo([extrato]));
+  assert.equal(conferir(depois, gravado.grupos.flat(), (n) => (n === 'Banco A' ? banco : reserva)).get(depois[0]!.chave), 'repetido');
+});
+
+test('fixa que parou no meio do arquivo não volta a se repetir', () => {
+  const linha = (nome: string, vence: string, efet = vence) => `"${nome}","620.00","06/11/2024","${vence}","${efet}","Fixa mensal","X","Banco A","","","",""`;
+  const csv = [linha('Vale antigo', '10/02/2025'), linha('Vale antigo', '10/03/2025'), linha('Férias', '15/05/2026'), linha('Salário', '28/11/2026'), linha('Salário', '28/12/2026', '')].join('\n');
+  const todos = marcar(lerTudo([csv], ['Receitas.csv'])), series = (itens: Item[], arquivo = todos) => Object.fromEntries(preparar(itens, { arquivo }).series.map((s) => [s.descricao, [s.ativa, s.termina_em, s.gerada_ate]]));
+  assert.deepEqual(series(todos), { 'Vale antigo': [false, '2025-03-10', '2026-11'], Férias: [false, '2026-05-15', '2026-11'], Salário: [true, null, '2026-12'] });
+  // O salário de dezembro já estava no app e ficou de fora: quem diz que ele continua é o arquivo inteiro.
+  assert.deepEqual(series(todos.filter((i) => i.vence_em !== '2026-12-28')).Salário, [true, null, '2026-11']);
+  // Só um mês antigo: não dá para saber se parou, mas o passado não é inventado.
+  const janeiro = marcar(lerTudo([linha('Salário', '28/01/2026')], ['Receitas.csv']));
+  assert.deepEqual(series(janeiro, janeiro).Salário, [true, null, '2026-11']);
 });
 
 test('a mesma fatura com outra data de lançamento parece repetida, e compras iguais de verdade continuam entrando', () => {

@@ -1,5 +1,6 @@
 import { Account, AppwriteException, Client, ExecutionMethod, Functions, Permission, Query, Role, TablesDB, Teams } from 'appwrite';
 import { fimDoMes, inicioDoMes } from '../../dominio/mes.ts';
+import { pendenteDesde } from '../../dominio/saldo.ts';
 import type { Lancamento, Linhas, Operacao, Somas } from '../../dominio/tipos.ts';
 import type { MensagemIa } from './ferramentas.ts';
 import { ErroAmigavel, novoId, POR_GRAVACAO, SessaoExpirada, type ConfigIa, type Convite, type Servidor, type TokenIa } from './servidor.ts';
@@ -102,7 +103,7 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
       const [antes, ate, pendente, vencido, total] = await Promise.all([
         somaPorConta(e, [Query.lessThan('efetivado_em', de)]),
         somaPorConta(e, [Query.lessThanEqual('efetivado_em', fim)]),
-        somaPorConta(e, [Query.isNull('efetivado_em'), Query.lessThanEqual('vence_em', fim)]),
+        somaPorConta(e, [Query.isNull('efetivado_em'), Query.between('vence_em', pendenteDesde(mes), fim)]),
         somaPorConta(e, [Query.lessThanEqual('caixa_em', fim)]),
         somaPorConta(e, []),
       ]);

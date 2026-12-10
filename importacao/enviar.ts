@@ -39,7 +39,7 @@ const nomes = [...new Set(itens.flatMap((i) => [i.conta, ...(i.conta_destino ? [
 const situacao = conferir(itens, existentes, (n) => { const d = destinos[n]; return d && 'id' in d ? d.id : null; }), vao = itens.filter((i) => !situacao.has(i.chave)), repetidos = itens.length - vao.length;
 if (vao.some((i) => i.tipo === 'indefinido')) parar('Há lançamentos que podem ser receita ou despesa. Use a tela Importar do app para decidir.');
 const importacaoId = novoId(), mais = marcar(parcelasQueFaltam(itens.filter((i) => !situacao.has(i.chave) || situacao.get(i.chave) === 'fatura'), itens)), chaves = new Set([...existentes.map((l) => l.origem_chave), ...itens.map((i) => i.chave)]);
-const p = montar([...vao, ...mais.filter((i) => !chaves.has(i.chave))], { espacoId, ctx: { pessoaId: dono.userId, novoId, faturas: [] }, importacaoId, contas, categorias, series, destinos, compartilhado: true, repetirFixas: true }), novos = p.grupos.flat();
+const p = montar([...vao, ...mais.filter((i) => !chaves.has(i.chave))], { arquivo: itens, espacoId, ctx: { pessoaId: dono.userId, novoId, faturas: [] }, importacaoId, contas, categorias, series, destinos, compartilhado: true, repetirFixas: true }), novos = p.grupos.flat();
 
 console.log(`Espaço: ${espaco[0]!.name}, de ${dono.userName}\nJá importados antes, parecidos ou de fatura que já entrou: ${repetidos}\nContas novas: ${p.contas.map((c) => `${c.nome} (${c.tipo})`).join(', ') || 'nenhuma'}\nCategorias novas: ${p.categorias.map((c) => c.nome).join(', ') || 'nenhuma'}\nFixas e parceladas: ${p.series.length}\nLançamentos: ${novos.length}`);
 const porMes = new Map<string, Lancamento[]>(); for (const l of novos) porMes.set(l.vence_em.slice(0, 7), [...(porMes.get(l.vence_em.slice(0, 7)) ?? []), l]);

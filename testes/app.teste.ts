@@ -44,16 +44,19 @@ test('lançamento: sinal, dono e visibilidade seguem a conta', () => {
   for (const ruim of [{ valor: 0 }, { valor: -1 }, { valor: 1.5 }, { descricao: '  ' }]) assert.throws(() => lanc(ruim));
 });
 
-test('saldos: atrasado entra no previsto, futuro não entra no mês, fatura aberta desconta', () => {
+test('saldos: o previsto soma só o que vence no mês, sem atrasado antigo nem mês seguinte, e desconta a fatura aberta', () => {
   const l = [
     lanc({ efetivado_em: '2026-11-30', valor: 1000 }), lanc({ tipo: 'receita', valor: 5000 }),
     lanc({ efetivado_em: null, vence_em: '2026-10-11', valor: 700 }), // atrasado
     lanc({ efetivado_em: null, vence_em: '2026-12-31', valor: 300 }), lanc({ efetivado_em: null, vence_em: '2027-01-01', valor: 9999 }),
   ];
-  assert.deepEqual(saldoDaConta(conta(), somar(l, '2026-12')), { inicial: 9000, atual: 14000, previsto: 13000 });
-  const comCartao = [...l, lanc({ valor: 2000, lancado_em: '2026-11-20' }, cartao())], s = somar(comCartao, '2026-12'), contas = [conta(), cartao(), conta({ id: 'y', no_total: false })];
-  assert.deepEqual(saldoGeral(contas, s), { inicial: 9000, atual: 14000, previsto: 11000 });
-  assert.equal(saldoDaConta(conta(), s, contas).previsto, 11000);
+  const no = (mes: string) => saldoDaConta(conta(), somar(l, mes, '2026-12-10'));
+  assert.deepEqual(no('2026-12'), { inicial: 9000, atual: 14000, previsto: 13700 });
+  assert.deepEqual([no('2026-10').previsto, no('2026-11').previsto], [9300, 9000], 'mês que passou: só o que ficou pendente nele');
+  assert.equal(no('2027-01').previsto, 14000 - 300 - 9999, 'mês que vem: junta o que falta deste');
+  const comCartao = [...l, lanc({ valor: 2000, lancado_em: '2026-11-20' }, cartao())], s = somar(comCartao, '2026-12', '2026-12-10'), contas = [conta(), cartao(), conta({ id: 'y', no_total: false })];
+  assert.deepEqual(saldoGeral(contas, s), { inicial: 9000, atual: 14000, previsto: 11700 });
+  assert.equal(saldoDaConta(conta(), s, contas).previsto, 11700);
   assert.equal(limiteUsado(cartao(), s), 2000);
 });
 
@@ -212,8 +215,8 @@ test('relatório: filtros, grupos, endereço e planilha', () => {
 test('saldo dia a dia termina no previsto, com fatura no vencimento e atrasado em hoje', () => {
   const k = cartao(), contas = [conta(), k], hojeIso = '2026-12-10';
   const todos = [lanc({ valor: 1000, lancado_em: '2026-12-02', vence_em: '2026-12-02', efetivado_em: '2026-12-02' }), lanc({ valor: 200, vence_em: '2026-12-20', efetivado_em: null }), lanc({ valor: 300, vence_em: '2026-12-04', efetivado_em: null }), lanc({ valor: 50, vence_em: '2026-11-04', efetivado_em: null }), lanc({ valor: 4000, lancado_em: '2026-11-20', vence_em: '', efetivado_em: null }, k)];
-  const doMes = todos.filter((l) => l.mes_caixa === '2026-12'), s = somar(todos, '2026-12'), f = resumoDaFatura(k, '2026-12', doMes, hojeIso), d = saldoPorDia(contas, s, doMes, [f], '2026-12', hojeIso);
+  const doMes = todos.filter((l) => l.mes_caixa === '2026-12'), s = somar(todos, '2026-12', hojeIso), f = resumoDaFatura(k, '2026-12', doMes, hojeIso), d = saldoPorDia(contas, s, doMes, [f], '2026-12', hojeIso);
   assert.equal(d.length, 31);
-  assert.deepEqual([d[0], d[1], d[8], d[9], d[19], d[30]], [10000, 9000, 9000, 4650, 4450, 4450]); // dia 10: fatura de 40,00, atrasado de 3,00 e o antigo de 0,50
+  assert.deepEqual([d[0], d[1], d[8], d[9], d[19], d[30]], [10000, 9000, 9000, 4700, 4500, 4500]); // dia 10: fatura de 40,00 e atrasado de 3,00; o de novembro fica fora
   assert.equal(d[30], saldoGeral(contas, s).previsto);
 });

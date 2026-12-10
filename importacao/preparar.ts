@@ -3,14 +3,16 @@ import { CORES } from '../dominio/categorias-sugeridas.ts';
 import { bancoPeloNome } from '../dominio/bancos.ts';
 import { impressao } from '../dominio/impressao.ts';
 import { novoLancamento, type Contexto } from '../dominio/lancamento.ts';
-import { diaNoMes, somarMeses } from '../dominio/mes.ts';
+import { diaNoMes, hoje, somarMeses } from '../dominio/mes.ts';
 import type { Categoria, Conta, Lancamento, Serie, TipoConta } from '../dominio/tipos.ts';
 import { corrigirAcentos, lerCsv, type Importado, type Tipadas } from './minhas-financas.ts';
 
 const ehDespesas = (t: string) => /^﻿?"?Descri/.test(t);
-/** Sem cabeçalho, quem diz o que o arquivo é são as compras de cartão (só existem em despesas) ou o nome dele. */
+/** Sem cabeçalho, quem diz o que o arquivo é são a conta de destino, as compras de cartão (só existem em despesas) ou o nome dele. */
 function tipoDoArquivo(texto: string, nome = ''): 'extrato' | keyof Tipadas {
-  if (lerCsv(texto).some((l) => l.length === 12 && l[9]) || /despesa/i.test(nome)) return 'despesa';
+  const linhas = lerCsv(texto).filter((l) => l.length === 12);
+  if (linhas.some((l) => l[8])) return 'transferencia';
+  if (linhas.some((l) => l[9]) || /despesa/i.test(nome)) return 'despesa';
   return /receita/i.test(nome) ? 'receita' : 'extrato';
 }
 /** Vários meses de uma vez. Se dois arquivos trazem a mesma linha, ela conta uma vez só. */
@@ -28,7 +30,7 @@ export function juntarArquivos(textos: string[], nomes: string[] = []): { extrat
     return [...(cabecalho ? [topo] : []), ...[...total].flatMap(([l, n]) => Array<string>(n).fill(l))].join('\n');
   };
   const tipos = textos.map((t, i) => (ehDespesas(t) ? 'completo' : tipoDoArquivo(t, nomes[i]))), so = (tipo: string) => unir(textos.filter((_, i) => tipos[i] === tipo), tipo === 'completo');
-  return { extrato: so('extrato'), despesas: so('completo'), tipadas: { despesa: so('despesa'), receita: so('receita') } };
+  return { extrato: so('extrato'), despesas: so('completo'), tipadas: { despesa: so('despesa'), receita: so('receita'), transferencia: so('transferencia') } };
 }
 
 export type Item = Importado & { chave: string };
@@ -55,6 +57,21 @@ export function parcelasQueFaltam(itens: Importado[], todos = itens): Importado[
   });
 }
 
+const nomeDaFixa = (i: Importado) => `${i.tipo === 'receita' ? 'receita' : 'despesa'}|${i.conta}|${i.descricao}`;
+/**
+ * Fixas que pararam: a próxima já estaria no arquivo (`itens` é ele inteiro) e não está lá.
+ * Se elas continuassem se repetindo, o app criaria receitas e despesas que não existem.
+ */
+export function fixasQuePararam(itens: Importado[]): Set<string> {
+  const lado = (i: Importado) => (i.tipo === 'receita' ? 'receita' : 'despesa'), fim = { receita: '', despesa: '' }, ultimas = new Map<string, Importado>();
+  for (const i of itens) {
+    if (i.tipo !== 'transferencia' && i.vence_em > fim[lado(i)]) fim[lado(i)] = i.vence_em;
+    if (i.recorrencia === 'fixa' && i.vence_em > (ultimas.get(nomeDaFixa(i))?.vence_em ?? '')) ultimas.set(nomeDaFixa(i), i);
+  }
+  const proxima = (i: Importado) => diaNoMes(somarMeses(i.vence_em.slice(0, 7), 1), Number(i.vence_em.slice(8)));
+  return new Set([...ultimas].filter(([, i]) => proxima(i) <= fim[lado(i)]).map(([k]) => k));
+}
+
 const plano = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
 export const acharConta = (nome: string, contas: Conta[]) => contas.find((c) => c.tipo !== 'cartao' && plano(c.nome) === plano(nome));
 export function tipoProvavel(nome: string): TipoConta {
@@ -68,11 +85,13 @@ export type Situacao = 'repetido' | 'parecido' | 'fatura';
  * O que veio de outra importação só parece igual se a descrição também bater: o extrato e o relatório de despesas
  * trazem a mesma fatura com datas de lançamento diferentes, e aí a impressão muda.
  * 'fatura' é a compra de um cartão cuja fatura daquele mês já entrou como uma despesa só.
+ * No caminho contrário, a fatura cujas compras já estão aqui é repetida quando o total é o mesmo, e parecida quando não é.
  */
 export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome: string) => string | null): Map<string, Situacao> {
   const chaves = new Set(existentes.map((l) => l.origem_chave?.split('.')[0]).filter(Boolean)), iguais = new Map<string, number>(), r = new Map<string, Situacao>();
   const doCartao = (conta: string | null, cartao: string, vence_em: string) => `${conta}|${plano(cartao)}|${vence_em.slice(0, 7)}`, saidas = existentes.filter((l) => l.tipo === 'despesa');
-  const faturas = new Set(saidas.map((l) => doCartao(l.conta_id, l.descricao, l.vence_em))), compras = new Set(saidas.flatMap((l) => l.etiquetas.map((e) => doCartao(l.conta_id, e, l.vence_em))));
+  const faturas = new Set(saidas.map((l) => doCartao(l.conta_id, l.descricao, l.vence_em))), compras = new Map<string, number>();
+  for (const l of saidas) for (const e of l.etiquetas) { const k = doCartao(l.conta_id, e, l.vence_em); compras.set(k, (compras.get(k) ?? 0) + l.valor); }
   const daqui = new Set(itens.map((i) => i.chave)), igual = (conta: string | null, valor: number, vence_em: string, descricao = '') => `${conta}|${Math.abs(valor)}|${vence_em}|${plano(descricao)}`;
   for (const l of existentes) {
     const chave = l.origem_chave?.split('.')[0];
@@ -84,7 +103,9 @@ export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome
     if (chaves.has(i.chave)) { r.set(i.chave, 'repetido'); continue; }
     const cartao = i.cartao && doCartao(contaDe(i.conta), i.cartao, i.vence_em);
     if (cartao && i.tipo === 'despesa' && faturas.has(cartao)) { r.set(i.chave, 'fatura'); continue; }
-    if (cartao && i.tipo === 'pagamento_fatura' && compras.has(cartao)) { r.set(i.chave, 'parecido'); continue; }
+    // O extrato traz a fatura só com o nome do cartão, sem categoria.
+    const faturaDe = i.tipo === 'pagamento_fatura' ? cartao : !i.cartao && !i.categoria && (i.tipo === 'indefinido' || i.tipo === 'despesa') ? doCartao(contaDe(i.conta), i.descricao, i.vence_em) : undefined, total = faturaDe ? compras.get(faturaDe) : undefined;
+    if (total !== undefined) { r.set(i.chave, total === -Math.abs(i.valor) ? 'repetido' : 'parecido'); continue; }
     const id = contaDe(i.conta), k = [igual(id, i.valor, i.vence_em), igual(id, i.valor, i.vence_em, i.descricao)].find((x) => (iguais.get(x) ?? 0) > 0);
     if (id && k) { r.set(i.chave, 'parecido'); iguais.set(k, iguais.get(k)! - 1); }
   }
@@ -95,7 +116,8 @@ export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome
 export type Destino = { id: string } | { nova: TipoConta; saldoHoje?: number | null };
 export type Pronto = { contas: Conta[]; categorias: Categoria[]; series: Serie[]; /** Cada grupo é gravado inteiro ou não é gravado. */ grupos: Lancamento[][] };
 
-export function montar(itens: Item[], o: { espacoId: string; ctx: Contexto; importacaoId: string; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
+/** `arquivo` é tudo o que foi lido, inclusive o que não vai entrar: é por ele que se sabe quais fixas pararam. */
+export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string; espacoId: string; ctx: Contexto; importacaoId: string; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
   const r: Pronto = { contas: [], categorias: [], series: [], grupos: [] }, contaPorNome = new Map<string, Conta>(), base = { espaco_id: o.espacoId, dono_id: o.ctx.pessoaId, compartilhado: o.compartilhado };
   const conta = (nome: string): Conta => {
     const pronta = contaPorNome.get(nome);
@@ -124,7 +146,7 @@ export function montar(itens: Item[], o: { espacoId: string; ctx: Contexto; impo
   };
   for (const i of itens) {
     if (i.tipo === 'transferencia' && i.conta_destino) {
-      const grupo_id = o.ctx.novoId(), [de, para] = [conta(i.conta), conta(i.conta_destino)], x = { tipo: 'transferencia' as const, descricao: i.descricao.slice(0, 200), lancado_em: i.lancado_em, vence_em: i.vence_em, efetivado_em: i.efetivado_em, observacoes: i.observacoes ?? null, grupo_id, grupo_tipo: 'transferencia' as const, importacao_id: o.importacaoId };
+      const grupo_id = o.ctx.novoId(), [de, para] = [conta(i.conta), conta(i.conta_destino)], x = { tipo: 'transferencia' as const, descricao: `${i.descricao}${i.parcelas ? ` ${i.parcela}/${i.parcelas}` : ''}`.slice(0, 200), lancado_em: i.lancado_em, vence_em: i.vence_em, efetivado_em: i.efetivado_em, observacoes: i.observacoes ?? null, grupo_id, grupo_tipo: 'transferencia' as const, importacao_id: o.importacaoId };
       r.grupos.push([novoLancamento(de, ctx, { ...x, valor: -Math.abs(i.valor), origem_chave: i.chave }), novoLancamento(para, ctx, { ...x, valor: Math.abs(i.valor), origem_chave: `${i.chave}.2` })]);
       continue;
     }
@@ -142,10 +164,12 @@ export function montar(itens: Item[], o: { espacoId: string; ctx: Contexto; impo
     const d = o.destinos[nome];
     if (d && 'nova' in d && typeof d.saldoHoje === 'number') c.saldo_inicial = d.saldoHoje - r.grupos.flat().reduce((t, l) => (l.conta_id === c.id && l.efetivado_em ? t + l.valor : t), 0);
   }
-  const jaTem = new Set(o.series.map((s) => s.id));
+  const jaTem = new Set(o.series.map((s) => s.id)), pararam = fixasQuePararam(o.arquivo ?? itens), mesPassado = somarMeses((o.hoje ?? hoje()).slice(0, 7), -1);
   for (const [id, { i, l }] of ultimas) {
     if (jaTem.has(id)) continue;
-    r.series.push({ id, espaco_id: l.espaco_id, dono_id: l.dono_id, compartilhado: l.compartilhado, tipo: i.parcelas ? 'parcelada' : 'fixa', frequencia: 'mensal', lancamento_tipo: l.tipo as 'despesa', descricao: l.descricao, valor: l.valor, conta_id: l.conta_id, conta_destino_id: null, categoria_id: l.categoria_id, inicia_em: l.vence_em, termina_em: null, parcela_inicial: 1, parcelas: i.parcelas ?? null, gerada_ate: i.parcelas ? null : l.vence_em.slice(0, 7), ativa: true });
+    const parou = !i.parcelas && pararam.has(nomeDaFixa(i)), mes = l.vence_em.slice(0, 7);
+    // Uma fixa importada só se repete daqui para a frente: o que passou vem do arquivo.
+    r.series.push({ id, espaco_id: l.espaco_id, dono_id: l.dono_id, compartilhado: l.compartilhado, tipo: i.parcelas ? 'parcelada' : 'fixa', frequencia: 'mensal', lancamento_tipo: l.tipo as 'despesa', descricao: l.descricao, valor: l.valor, conta_id: l.conta_id, conta_destino_id: null, categoria_id: l.categoria_id, inicia_em: l.vence_em, termina_em: parou ? l.vence_em : null, parcela_inicial: 1, parcelas: i.parcelas ?? null, gerada_ate: i.parcelas ? null : mes > mesPassado ? mes : mesPassado, ativa: !parou });
   }
   return r;
 }

@@ -49,5 +49,5 @@ export type Linhas = {
 export type Tabela = keyof Linhas;
 export type Operacao = { [T in Tabela]: { acao: 'criar' | 'atualizar'; tabela: T; linha: Linhas[T] } | { acao: 'excluir'; tabela: T; id: string } }[Tabela];
 
-/** Somas por conta, em centavos. `vencido` soma tudo que cai até o fim do mês, pago ou não; `total` não tem limite de data. */
+/** Somas por conta, em centavos. `pendente` é o que falta no mês (veja `pendenteDesde`); `vencido` soma tudo que cai até o fim do mês, pago ou não; `total` não tem limite de data. */
 export type Somas = Record<'antes' | 'ate' | 'pendente' | 'vencido' | 'total', Record<string, number>>;

@@ -3,7 +3,8 @@
 // O "Extrato geral" não tem cabeçalho nem diz se a linha é entrada ou saída. Quando há também o
 // relatório de "Despesas" do mesmo mês, dá para deduzir: o que está nos dois é despesa.
 //
-// Há um segundo modelo sem cabeçalho, com 12 colunas. Ele traz as compras do cartão uma a uma, e não a fatura paga.
+// Há um segundo modelo sem cabeçalho, com 12 colunas, em três arquivos: despesas, receitas e transferências.
+// O de despesas traz as compras do cartão uma a uma, e não a fatura paga. Nele, o valor vem sem os encargos.
 import { centavos, dataIso } from '../dominio/lancamento.ts';
 import type { TipoLancamento } from '../dominio/tipos.ts';
 
@@ -99,16 +100,18 @@ export function lerDespesas(texto: string): Importado[] {
   });
 }
 
-/** Arquivos sem cabeçalho que já se sabe o que são, pelo nome ou por terem compras de cartão. */
-export type Tipadas = { despesa?: string | null; receita?: string | null };
+/** Arquivos sem cabeçalho que já se sabe o que são, pelo nome ou por terem compras de cartão ou conta de destino. */
+export type Tipadas = { despesa?: string | null; receita?: string | null; transferencia?: string | null };
 
 /** Linhas sem cabeçalho. As 11 primeiras colunas são iguais nos dois modelos; a 12ª é o nome original, que não é usado. */
 function lerLinhas(texto: string, tipo: 'indefinido' | keyof Tipadas = 'indefinido'): Importado[] {
-  const onde = { indefinido: 'Extrato', despesa: 'Despesas', receita: 'Receitas' }[tipo];
+  const onde = { indefinido: 'Extrato', despesa: 'Despesas', receita: 'Receitas', transferencia: 'Transferências' }[tipo];
   return lerCsv(corrigirAcentos(texto.replace(/^\uFEFF/, ''))).map((l, n) => {
     if (l.length !== 11 && l.length !== 12) throw new Error(`${onde}, linha ${n + 1}: esperava 11 ou 12 colunas, veio ${l.length}`);
     try {
-      const [origem, destino] = l[7]!.split('➞').map((s) => s.trim());
+      // O destino vem junto da origem (11 colunas) ou na coluna seguinte (12 colunas).
+      const [origem, junto] = l[7]!.split('➞').map((s) => s.trim()), destino = junto || (l.length === 12 ? limpo(l[8]) : undefined);
+      if (tipo === 'transferencia' && !destino) throw new Error('falta a conta de destino');
       const valor = centavos(l[1]!), cartao = l.length === 12 ? limpo(l[9]) : undefined;
       return {
         tipo: destino ? 'transferencia' : tipo, confirmar: !destino && tipo === 'indefinido',
@@ -125,7 +128,7 @@ function lerLinhas(texto: string, tipo: 'indefinido' | keyof Tipadas = 'indefini
 
 /** Junta os arquivos sem duplicar. O relatório de despesas com cabeçalho manda, porque tem mais detalhes. */
 export function combinar(extrato: string | null, despesas: string | null, tipadas: Tipadas = {}): Importado[] {
-  const certas = (['despesa', 'receita'] as const).flatMap((t) => (tipadas[t] ? lerLinhas(tipadas[t], t) : []));
+  const certas = (['despesa', 'receita', 'transferencia'] as const).flatMap((t) => (tipadas[t] ? lerLinhas(tipadas[t], t) : []));
   // Com as compras do cartão uma a uma, a fatura paga seria a mesma despesa de novo.
   const fatura = (conta: string, cartao: string, vence_em: string) => `${conta}|${cartao}|${vence_em.slice(0, 7)}`;
   const detalhadas = new Set(certas.filter((i) => i.cartao).map((i) => fatura(i.conta, i.cartao!, i.vence_em)));
@@ -134,14 +137,13 @@ export function combinar(extrato: string | null, despesas: string | null, tipada
   const meses = new Set([...saidas, ...certas.filter((i) => i.tipo === 'despesa')].map((d) => d.vence_em.slice(0, 7)));
   const final: Importado[] = [];
 
-  const mesmo = (d: Importado, e: Importado) => d.descricao === e.descricao && d.conta === e.conta && d.vence_em === e.vence_em
+  const mesmo = (d: Importado, e: Importado) => d.descricao === e.descricao && d.conta === e.conta && d.conta_destino === e.conta_destino && d.vence_em === e.vence_em
     && d.parcela === e.parcela && d.efetivado_em === e.efetivado_em;
 
   // O que o extrato repete de um arquivo que já diz o tipo não entra de novo.
   const semPar = new Set(certas);
   const doExtrato = (extrato ? lerLinhas(extrato) : []).filter((e) => {
-    if (e.tipo === 'transferencia') return true;
-    if (detalhadas.has(fatura(e.conta, e.descricao, e.vence_em))) return false;
+    if (e.tipo !== 'transferencia' && detalhadas.has(fatura(e.conta, e.descricao, e.vence_em))) return false;
     const par = [...semPar].find((c) => mesmo(c, e) && Math.abs(c.valor) === Math.abs(e.valor));
     return !par || !semPar.delete(par);
   });

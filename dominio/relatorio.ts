@@ -94,7 +94,7 @@ export function saldoPorDia(contas: Conta[], somas: Somas, doMes: Lancamento[], 
   for (const l of doMes) if (dentro.has(l.conta_id) && l.mes_caixa === mes) por(l.efetivado_em ?? futuro(l.vence_em), l.valor);
   for (const f of faturas) if (f.falta > 0) por(futuro(f.vence_em), -f.falta);
   const sobra = s.previsto - s.inicial - mov.reduce((t, v) => t + v, 0);
-  if (sobra) por(futuro(inicioDoMes(mes)), sobra); // atrasados de meses anteriores
+  if (sobra) por(futuro(inicioDoMes(mes)), sobra); // faturas de meses anteriores sem pagar
   let saldo = s.inicial;
   return mov.map((v) => (saldo += v));
 }

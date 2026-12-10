@@ -1,15 +1,21 @@
-import { fimDoMes, inicioDoMes } from './mes.ts';
+import { fimDoMes, hoje, inicioDoMes } from './mes.ts';
 import type { Conta, Lancamento, Somas } from './tipos.ts';
 
+/**
+ * A partir de quando o que está pendente entra no previsto: do começo do mês aberto, como no Minhas Finanças.
+ * Em mês que ainda vai chegar, junta também o que falta do mês atual. Atrasado de mês anterior não entra, só aparece no aviso.
+ */
+export const pendenteDesde = (mes: string, hojeIso = hoje()) => inicioDoMes([mes, hojeIso.slice(0, 7)].sort()[0]!);
+
 /** Mesma conta que o banco faz com SUM. O modo de demonstração e os testes usam esta versão. */
-export function somar(lancamentos: Lancamento[], mes: string): Somas {
+export function somar(lancamentos: Lancamento[], mes: string, hojeIso = hoje()): Somas {
   const s: Somas = { antes: {}, ate: {}, pendente: {}, vencido: {}, total: {} };
-  const de = inicioDoMes(mes), ate = fimDoMes(mes);
+  const de = inicioDoMes(mes), ate = fimDoMes(mes), desde = pendenteDesde(mes, hojeIso);
   for (const l of lancamentos) {
     const por = (k: keyof Somas) => { s[k][l.conta_id] = (s[k][l.conta_id] ?? 0) + l.valor; };
     if (l.efetivado_em && l.efetivado_em < de) por('antes');
     if (l.efetivado_em && l.efetivado_em <= ate) por('ate');
-    if (!l.efetivado_em && l.vence_em <= ate) por('pendente');
+    if (!l.efetivado_em && l.vence_em >= desde && l.vence_em <= ate) por('pendente');
     if (l.caixa_em <= ate) por('vencido');
     por('total');
   }
