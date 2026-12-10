@@ -27,4 +27,4 @@ createServer(async (req, res) => {
     if (x.responseStatusCode !== 200 || !j) return erro(x.responseStatusCode === 401 || x.responseStatusCode === 403 ? x.responseStatusCode : 502, j?.erro ?? 'O servidor não conseguiu concluir.');
     responder(j.http, j.json);
   } catch { if (!res.headersSent) erro(502, 'O servidor não respondeu.'); }
-}).listen(Number(PORTA), () => console.log('MCP pronto.'));
+}).listen(Number(PORTA), '127.0.0.1', () => console.log('MCP pronto.'));

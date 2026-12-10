@@ -9,15 +9,15 @@ ARG APPWRITE_ENDPOINT
 ARG APPWRITE_PROJETO
 RUN test -n "$APPWRITE_ENDPOINT" && test -n "$APPWRITE_PROJETO" && npm test && npm run build
 
-# Entrada do MCP: um arquivo só, sem dependências.
-FROM node:24-alpine AS mcp
+FROM caddy:2-alpine AS caddy
+
+# Um contêiner só: o CasaOS não deixa dois contêineres do mesmo app se acharem pelo nome.
+FROM node:24-alpine
 ARG APPWRITE_ENDPOINT
 ARG APPWRITE_PROJETO
-ENV APPWRITE_ENDPOINT=$APPWRITE_ENDPOINT APPWRITE_PROJETO=$APPWRITE_PROJETO
-COPY servidor/mcp.mjs /mcp.mjs
-USER node
-CMD ["node", "/mcp.mjs"]
-
-FROM caddy:2-alpine AS site
+ENV APPWRITE_ENDPOINT=$APPWRITE_ENDPOINT APPWRITE_PROJETO=$APPWRITE_PROJETO XDG_CONFIG_HOME=/config XDG_DATA_HOME=/data
+COPY --from=caddy /usr/bin/caddy /usr/bin/caddy
 COPY servidor/Caddyfile /etc/caddy/Caddyfile
+COPY servidor/iniciar.mjs servidor/mcp.mjs /servidor/
 COPY --from=montar /app/dist /site
+CMD ["node", "/servidor/iniciar.mjs"]
