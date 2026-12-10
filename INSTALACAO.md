@@ -22,6 +22,12 @@ Os dois dependem de uma função no servidor. Sem ela, o resto do app funciona n
 Para usar uma IA instalada na sua rede (Ollama, por exemplo), crie na função a variável `IA_REDE_LOCAL` com o valor `sim`.
 A resposta da IA precisa chegar em até 27 segundos. Modelos lentos podem passar disso.
 
+### Claude Code, Codex e outras IAs (MCP)
+
+Em **Ajustes > Usar com outras IAs**, crie um token e escolha o que ele pode fazer. O app mostra o texto pronto para colar no Claude Code, no Codex ou em outro programa.
+O endereço é `https://financas.diegoukan.com/mcp`. Precisa do contêiner `financas-mcp`, que já vem em `servidor/compose.yml`, e da função publicada.
+O token aparece uma vez só, vale para um espaço e pode ser cancelado a qualquer momento.
+
 ## 3. Cópia de segurança (antes do primeiro dado real)
 
 Copie `servidor/copia-diaria.sh` para o servidor e rode uma vez:

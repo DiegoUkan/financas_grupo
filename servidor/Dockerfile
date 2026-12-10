@@ -9,6 +9,15 @@ ARG APPWRITE_ENDPOINT
 ARG APPWRITE_PROJETO
 RUN test -n "$APPWRITE_ENDPOINT" && test -n "$APPWRITE_PROJETO" && npm test && npm run build
 
-FROM caddy:2-alpine
+# Entrada do MCP: um arquivo só, sem dependências.
+FROM node:24-alpine AS mcp
+ARG APPWRITE_ENDPOINT
+ARG APPWRITE_PROJETO
+ENV APPWRITE_ENDPOINT=$APPWRITE_ENDPOINT APPWRITE_PROJETO=$APPWRITE_PROJETO
+COPY servidor/mcp.mjs /mcp.mjs
+USER node
+CMD ["node", "/mcp.mjs"]
+
+FROM caddy:2-alpine AS site
 COPY servidor/Caddyfile /etc/caddy/Caddyfile
 COPY --from=montar /app/dist /site

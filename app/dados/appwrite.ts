@@ -2,7 +2,7 @@ import { Account, AppwriteException, Client, ExecutionMethod, Functions, Permiss
 import { fimDoMes, inicioDoMes } from '../../dominio/mes.ts';
 import type { Lancamento, Linhas, Operacao, Somas } from '../../dominio/tipos.ts';
 import type { MensagemIa } from './ferramentas.ts';
-import { ErroAmigavel, novoId, POR_GRAVACAO, SessaoExpirada, type ConfigIa, type Convite, type Servidor } from './servidor.ts';
+import { ErroAmigavel, novoId, POR_GRAVACAO, SessaoExpirada, type ConfigIa, type Convite, type Servidor, type TokenIa } from './servidor.ts';
 
 const databaseId = 'financas';
 const PAGINA = 500;
@@ -96,6 +96,7 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
       return rows.map((r) => completo(ler<Lancamento>(r as unknown as Crua)));
     }),
     ligados: (campo, id) => lista([Query.equal(campo, id)]),
+    porIds: (e, ids) => lista([Query.equal('espaco_id', e), Query.equal('$id', ids)]),
     somas: (e, mes) => tentar(async (): Promise<Somas> => {
       const de = inicioDoMes(mes), fim = fimDoMes(mes);
       const [antes, ate, pendente, vencido, total] = await Promise.all([
@@ -124,6 +125,11 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
       salvar: async (espacoId, d) => { await chamar('/ia/salvar', { espacoId, ...d }); },
       desligar: async (espacoId) => { await chamar('/ia/desligar', { espacoId }); },
       conversar: (espacoId, mensagens, ferramentas) => chamar<MensagemIa>('/ia/conversar', { espacoId, mensagens, ferramentas }),
+    },
+    tokens: {
+      listar: async (espacoId) => (await chamar<{ tokens: TokenIa[] }>('/tokens/listar', { espacoId })).tokens,
+      criar: (espacoId, nome, nivel) => chamar('/tokens/criar', { espacoId, nome, nivel }),
+      cancelar: async (espacoId, id) => { await chamar('/tokens/cancelar', { espacoId, id }); },
     },
     convites: {
       membros: (teamId) => tentar(async () => (await times.listMemberships({ teamId, queries: [Query.limit(100)] })).memberships.filter((m) => m.confirm).map((m) => ({ id: m.userId, nome: m.userName || m.userEmail || 'Pessoa do espaço', email: m.userEmail, dono: m.roles.includes('owner') }))),

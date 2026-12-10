@@ -17,6 +17,8 @@ export type Acesso = {
   s: Servidor; espacoId: string; nome: string; contas: Conta[]; categorias: Categoria[]; faturas: Fatura[]; orcamentos: Orcamento[]; metas: Meta[]; depositos: Deposito[]; ctx: Contexto;
   /** Apelidos dados aos lançamentos mostrados nesta conversa. */
   refs: Map<string, Lancamento>; mes: string; hoje?: string;
+  /** Sem conversa guardada (MCP), a referência vem do próprio lançamento. */
+  refDe?: (l: Lancamento) => string;
 };
 export type LinhaPlano = { titulo: string; detalhe: string; valor: number; antes?: string };
 /** `confirmar` espera a pessoa; `direto` grava na hora e oferece Desfazer. */
@@ -100,7 +102,7 @@ const nomeConta = (a: Acesso, id: string) => { const c = a.contas.find((x) => x.
 const ehCartao = (a: Acesso, id: string) => a.contas.find((x) => x.id === id)?.tipo === 'cartao';
 function referencia(a: Acesso, l: Lancamento): string {
   for (const [r, x] of a.refs) if (x.id === l.id) { a.refs.set(r, l); return r; }
-  const r = `#${a.refs.size + 1}`;
+  const r = a.refDe?.(l) ?? `#${a.refs.size + 1}`;
   a.refs.set(r, l);
   return r;
 }

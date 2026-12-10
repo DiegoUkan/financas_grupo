@@ -40,6 +40,18 @@ const compartilhado: Coluna = { chave: 'compartilhado', tipo: 'booleano', padrao
 
 export const TABELAS: Tabela[] = [
   {
+    id: 'ia_tokens', nome: 'Tokens de outras IAs', acesso: 'servidor',
+    colunas: [
+      id('espaco_id', true), id('pessoa_id', true),
+      nome(60),
+      { chave: 'token_hash', tipo: 'varchar', tamanho: 64, obrigatoria: true, nota: 'SHA-256 do token; o token em si nunca é guardado' },
+      { chave: 'final', tipo: 'varchar', tamanho: 4, obrigatoria: true, nota: 'Últimos caracteres, para reconhecer na lista' },
+      { chave: 'nivel', tipo: 'opcao', opcoes: ['leitura', 'lancar', 'tudo'], obrigatoria: true },
+      { chave: 'usado_em', tipo: 'varchar', tamanho: 30 },
+    ],
+    indices: [{ chave: 'token', tipo: 'unique', colunas: ['token_hash'] }, { chave: 'pessoa', tipo: 'key', colunas: ['pessoa_id'] }],
+  },
+  {
     id: 'convites', nome: 'Convites', acesso: 'servidor',
     colunas: [
       { chave: 'email', tipo: 'varchar', tamanho: 254, obrigatoria: true },

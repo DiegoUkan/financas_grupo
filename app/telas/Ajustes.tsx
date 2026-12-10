@@ -8,11 +8,15 @@ import { nativo } from '../dados/aparelho.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { compartilhar, podeCompartilhar } from '../dados/sistema.ts';
 import { useConfigIa } from '../dados/conversa.ts';
-import type { ConfigIa } from '../dados/servidor.ts';
+import type { ConfigIa, NivelToken, TokenIa } from '../dados/servidor.ts';
 import { Chave, Escolha, Texto } from '../ui/Campos.tsx';
 import { Icone, type NomeIcone } from '../ui/Icone.tsx';
 import { Confirmar, Janela } from '../ui/Janela.tsx';
 import { Botao, Cartao, cx, Erro, Etiqueta, Fichas, Ossos } from '../ui/pecas.tsx';
+
+/** Endereço do site. No app do Android só existe se foi informado ao montar. */
+const SITE = (import.meta.env['VITE_ENDERECO_DO_APP'] as string | undefined)?.replace(/\/+$/, '') ?? (nativo ? null : location.origin);
+const copiar = async (t: string, aviso: string) => { try { await navigator.clipboard.writeText(t); toast.success(aviso); } catch { toast.error('Não deu para copiar. Selecione o texto e copie.'); } };
 
 /** Duas opções que precisam de explicação, lado a lado quando cabe. */
 function Opcoes<T extends string>({ rotulo, valor, mudar, itens }: { rotulo: string; valor: T; mudar: (v: T) => void; itens: { id: T; nome: string; texto: string; icone: NomeIcone }[] }) {
@@ -42,13 +46,13 @@ function Aparencia() {
 
 function Convidar({ aoFechar }: { aoFechar: () => void }) {
   const s = useServidor(), { espaco } = useSessao(), [email, setEmail] = useState(''), [onde, setOnde] = useState<'junto' | 'separado'>('junto'), [tentou, setTentou] = useState(false), valido = /^\S+@\S+\.\S+$/.test(email.trim());
-  const criar = useMutation({ mutationFn: () => s.convites.criar(espaco.id, email.trim(), onde === 'separado') }), site = (import.meta.env['VITE_ENDERECO_DO_APP'] as string | undefined)?.replace(/\/+$/, '') ?? (nativo ? null : location.origin), link = criar.data && `${site}/convite#${encodeURIComponent(criar.data.codigo)}`;
-  const copiar = async () => { try { await navigator.clipboard.writeText(link!); toast.success('Link copiado'); } catch { toast.error('Não deu para copiar. Selecione o link e copie.'); } };
-  if (!site) return <Janela titulo="Convidar pessoa" aoFechar={aoFechar} rodape={<Botao onClick={aoFechar}>Entendi</Botao>}><p className="text-pretty">Para convidar, abra o Finanças pelo navegador. O link do convite precisa do endereço do site.</p></Janela>;
+  const criar = useMutation({ mutationFn: () => s.convites.criar(espaco.id, email.trim(), onde === 'separado') }), link = criar.data && `${SITE}/convite#${encodeURIComponent(criar.data.codigo)}`;
+  const copiarLink = () => copiar(link!, 'Link copiado');
+  if (!SITE) return <Janela titulo="Convidar pessoa" aoFechar={aoFechar} rodape={<Botao onClick={aoFechar}>Entendi</Botao>}><p className="text-pretty">Para convidar, abra o Finanças pelo navegador. O link do convite precisa do endereço do site.</p></Janela>;
   if (link) return (
-    <Janela titulo="Convite pronto" aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Fechar</Botao>{podeCompartilhar ? <Botao icone="send" onClick={() => { void compartilhar('Convite para o Finanças', 'Abra este link para criar seu acesso:', link); }}>Enviar link</Botao> : <Botao icone="content_copy" onClick={copiar}>Copiar link</Botao>}</>}>
+    <Janela titulo="Convite pronto" aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Fechar</Botao>{podeCompartilhar ? <Botao icone="send" onClick={() => { void compartilhar('Convite para o Finanças', 'Abra este link para criar seu acesso:', link); }}>Enviar link</Botao> : <Botao icone="content_copy" onClick={copiarLink}>Copiar link</Botao>}</>}>
       <p className="text-pretty">Mande este link para <b className="font-semibold break-all">{email.trim()}</b>. Ele vale até {new Date(criar.data.expira_em).toLocaleDateString('pt-BR', { day: 'numeric', month: 'long' })} e só funciona uma vez.</p>
-      <button type="button" onClick={copiar} className="flex w-full items-center gap-3 rounded-2xl bg-manso px-4 py-3 text-left hover:bg-linha"><span className="min-w-0 flex-1 text-sm break-all">{link}</span><Icone nome="content_copy" className="text-azul-forte" /><span className="sr-only">Copiar link</span></button>
+      <button type="button" onClick={copiarLink} className="flex w-full items-center gap-3 rounded-2xl bg-manso px-4 py-3 text-left hover:bg-linha"><span className="min-w-0 flex-1 text-sm break-all">{link}</span><Icone nome="content_copy" className="text-azul-forte" /><span className="sr-only">Copiar link</span></button>
       <p className="text-sm text-pretty text-fraco">Quem tiver o link pode criar o acesso com esse e-mail. Mande só para a pessoa.</p>
     </Janela>
   );
@@ -117,6 +121,55 @@ function Assistente() {
   );
 }
 
+const NIVEIS: { id: NivelToken; nome: string; texto: string; icone: NomeIcone }[] = [
+  { id: 'leitura', nome: 'Só consultar', texto: 'Vê saldos, lançamentos, orçamentos e metas. Não muda nada.', icone: 'visibility' },
+  { id: 'lancar', nome: 'Consultar e lançar', texto: 'Também cria lançamentos, orçamentos e metas e paga faturas.', icone: 'add' },
+  { id: 'tudo', nome: 'Tudo', texto: 'Também altera e exclui. Por aqui não há botão de desfazer.', icone: 'edit' },
+];
+type Programa = 'claude' | 'codex' | 'outra';
+const comoLigar = (p: Programa, url: string, token: string) => p === 'claude' ? `claude mcp add --transport http --scope user financas ${url} --header "Authorization: Bearer ${token}"`
+  : p === 'codex' ? `[mcp_servers.financas]\nurl = "${url}"\nhttp_headers = { "Authorization" = "Bearer ${token}" }`
+  : JSON.stringify({ mcpServers: { financas: { type: 'http', url, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
+const ONDE: Record<Programa, string> = { claude: 'Cole no terminal.', codex: 'Cole no fim do arquivo .codex/config.toml, na sua pasta de usuário.', outra: 'Cole na configuração de MCP do programa. Ele precisa aceitar servidor HTTP com cabeçalho.' };
+
+function NovoToken({ aoFechar }: { aoFechar: () => void }) {
+  const s = useServidor(), { espaco } = useSessao(), cache = useQueryClient(), [nome, setNome] = useState(''), [nivel, setNivel] = useState<NivelToken>('lancar'), [programa, setPrograma] = useState<Programa>('claude'), [tentou, setTentou] = useState(false);
+  const criar = useMutation({ mutationFn: () => s.tokens.criar(espaco.id, nome.trim(), nivel), onSuccess: () => cache.invalidateQueries({ queryKey: ['tokens', espaco.id] }) });
+  if (criar.data) {
+    const t = comoLigar(programa, `${SITE}/mcp`, criar.data.token);
+    return (
+      <Janela titulo="Token criado" aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Já guardei</Botao><Botao icone="content_copy" onClick={() => copiar(t, 'Copiado')}>Copiar</Botao></>}>
+        <p className="text-pretty">Copie agora. <b className="font-semibold">O token não aparece de novo.</b></p>
+        <Fichas<Programa> rotulo="Programa" valor={programa} mudar={setPrograma} itens={[{ id: 'claude', nome: 'Claude Code' }, { id: 'codex', nome: 'Codex' }, { id: 'outra', nome: 'Outra' }]} />
+        <pre tabIndex={0} className="max-h-64 overflow-auto rounded-2xl bg-manso p-4 text-[13px] break-all whitespace-pre-wrap select-all">{t}</pre>
+        <p className="text-sm text-pretty text-fraco">{ONDE[programa]} Quem tiver o token entra com o acesso que você escolheu. Não mande para ninguém.</p>
+      </Janela>
+    );
+  }
+  return (
+    <Janela titulo="Novo token" aoFechar={aoFechar} aoEnviar={() => { setTentou(true); if (nome.trim()) criar.mutate(); }} rodape={<><Botao variante="texto" onClick={aoFechar}>Cancelar</Botao><Botao type="submit" ocupado={criar.isPending}>Criar token</Botao></>}>
+      <Texto data-foco rotulo="Nome" placeholder="Claude Code do notebook" maxLength={60} value={nome} onChange={(e) => setNome(e.target.value)} erro={tentou && !nome.trim() ? 'Dê um nome para reconhecer depois.' : null} />
+      <Opcoes rotulo="O que ele pode fazer" valor={nivel} mudar={setNivel} itens={NIVEIS} />
+      <p className="text-sm text-pretty text-fraco">Vale só para o espaço {espaco.nome}. O que a IA consultar é enviado ao serviço dela.</p>
+      <Erro erro={criar.error} />
+    </Janela>
+  );
+}
+
+function OutrasIas() {
+  const s = useServidor(), { espaco } = useSessao(), cache = useQueryClient(), [novo, setNovo] = useState(false), [fora, setFora] = useState<TokenIa | null>(null), q = useQuery({ queryKey: ['tokens', espaco.id], queryFn: () => s.tokens.listar(espaco.id), retry: false }), dia = (d: string) => new Date(d).toLocaleDateString('pt-BR');
+  const cancelar = useMutation({ mutationFn: (id: string) => s.tokens.cancelar(espaco.id, id), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['tokens', espaco.id] }); toast.success('Token cancelado'); }, onError: (e) => toast.error(e.message), onSettled: () => setFora(null) });
+  return (
+    <Cartao titulo="Usar com outras IAs" sub="Claude Code, Codex e outras que aceitam MCP" acoes={SITE && q.data && <Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setNovo(true)}>Novo token</Botao>}>
+      {!SITE ? <p className="text-pretty text-fraco">Para criar um token, abra o Finanças pelo navegador.</p> : q.isPending ? <Ossos linhas={2} /> : q.error && !q.data ? <Erro erro={q.error} tentar={() => q.refetch()} /> : !q.data!.length ? <p className="text-pretty text-fraco">Crie um token para outra IA consultar e lançar nas suas finanças.</p> : (
+        <ul>{q.data!.map((t) => <li key={t.id} className="flex min-h-15 items-center gap-3 border-b border-linha/70 last:border-0"><Icone nome="lock" className="size-5.5 text-fraco" /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{t.nome}</span><span className="block text-[13.5px] text-fraco">{NIVEIS.find((n) => n.id === t.nivel)?.nome}, final {t.final}. {t.usado_em ? `Usado em ${dia(t.usado_em)}` : 'Nunca usado'}</span></span><Botao variante="texto" className="px-3 text-sm text-vermelho" onClick={() => setFora(t)}>Cancelar</Botao></li>)}</ul>
+      )}
+      {novo && <NovoToken aoFechar={() => setNovo(false)} />}
+      {fora && <Confirmar titulo={`Cancelar o token ${fora.nome}?`} acao="Cancelar token" ocupado={cancelar.isPending} aoFechar={() => setFora(null)} aoConfirmar={() => cancelar.mutate(fora.id)}>A IA que usa este token perde o acesso na hora.</Confirmar>}
+    </Cartao>
+  );
+}
+
 function NovoEspaco({ aoFechar }: { aoFechar: () => void }) {
   const s = useServidor(), cache = useQueryClient(), { trocarEspaco } = useSessao(), [nome, setNome] = useState('');
   const criarEspaco = useMutation({
@@ -147,7 +200,7 @@ export function Ajustes() {
           <Aparencia />
           <Cartao titulo="Dados"><Atalho para="/importar" icone="upload" nome="Importar do Minhas Finanças" texto="Traga o histórico em CSV" /><Atalho para="/relatorios" icone="download" nome="Exportar" texto="Monte um relatório e baixe em planilha" /></Cartao>
         </div>
-        <Assistente />
+        <div className="flex min-w-0 flex-col gap-3 md:gap-4"><Assistente /><OutrasIas key={espaco.id} /></div>
       </div>
       {novo && <NovoEspaco aoFechar={() => setNovo(false)} />}
     </Tela>

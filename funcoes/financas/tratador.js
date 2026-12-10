@@ -21,7 +21,7 @@ export function arrumarUrl(texto) {
   return u.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
 }
 
-export function criarTratador({ db, users, teams, Query, buscar = fetch, resolver = (h) => lookup(h, { all: true }), redeLocal = false, agora = () => new Date() }) {
+export function criarTratador({ db, users, teams, Query, buscar = fetch, resolver = (h) => lookup(h, { all: true }), redeLocal = false, atenderMcp = null, agora = () => new Date() }) {
   async function papeis(espacoId, pessoaId) {
     if (!espacoId || !pessoaId) throw new Recusa(401, 'Entre na sua conta de novo.');
     const { memberships } = await teams.listMemberships({ teamId: String(espacoId), queries: [Query.equal('userId', pessoaId), Query.limit(1)] }).catch(() => ({ memberships: [] }));
@@ -92,6 +92,35 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
       return { role: 'assistant', content: texto ? String(texto).replace(/<think>[\s\S]*?<\/think>/g, '').trim() : null, ...(chamadas.length ? { tool_calls: chamadas } : {}) };
     },
 
+    async '/tokens/listar'({ espacoId }, pessoaId) {
+      await papeis(espacoId, pessoaId);
+      return { tokens: (await tokensDe(espacoId, pessoaId)).map((t) => ({ id: t.$id, nome: t.nome, nivel: t.nivel, final: t.final, criado_em: t.$createdAt, usado_em: t.usado_em ?? null })) };
+    },
+    async '/tokens/criar'({ espacoId, nome, nivel }, pessoaId) {
+      await papeis(espacoId, pessoaId);
+      const n = String(nome ?? '').trim().slice(0, 60);
+      if (!n) throw new Recusa(400, 'Dê um nome ao token.');
+      if (!NIVEIS.includes(nivel)) throw new Recusa(400, 'Escolha o que o token pode fazer.');
+      if ((await tokensDe(espacoId, pessoaId)).length >= 20) throw new Recusa(409, 'Você já tem 20 tokens. Cancele um que não usa.');
+      const token = `fin_${randomBytes(32).toString('base64url')}`;
+      await db.createRow({ databaseId: BANCO, tableId: 'ia_tokens', rowId: randomBytes(16).toString('hex'), permissions: [], data: { espaco_id: espacoId, pessoa_id: pessoaId, nome: n, nivel, token_hash: resumo(token), final: token.slice(-4), usado_em: null } });
+      return { token };
+    },
+    async '/tokens/cancelar'({ espacoId, id }, pessoaId) {
+      await papeis(espacoId, pessoaId);
+      const t = (await tokensDe(espacoId, pessoaId)).find((x) => x.$id === id);
+      if (t) await db.deleteRow({ databaseId: BANCO, tableId: 'ia_tokens', rowId: t.$id });
+      return { ok: true };
+    },
+    /** Quem chama é outra IA, só com o token. O acesso vale enquanto a pessoa fizer parte do espaço. */
+    async '/mcp'({ token, pedido }) {
+      const t = /^fin_[\w-]{43}$/.test(String(token)) ? (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('token_hash', resumo(token)), Query.limit(1)] })).rows[0] : null;
+      if (!t || !atenderMcp) throw new Recusa(401, 'Token inválido ou cancelado. Crie outro no app, em Ajustes.');
+      await papeis(t.espaco_id, t.pessoa_id);
+      if (!t.usado_em || agora() - new Date(t.usado_em) > 600_000) await db.updateRow({ databaseId: BANCO, tableId: 'ia_tokens', rowId: t.$id, data: { usado_em: agora().toISOString() } });
+      return atenderMcp(pedido, { espacoId: t.espaco_id, pessoaId: t.pessoa_id, nivel: t.nivel, hoje: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora()) });
+    },
+
     async '/convites/criar'({ espacoId, email, separado }, pessoaId) {
       await soDono(espacoId, pessoaId);
       const e = String(email ?? '').trim().toLowerCase();
@@ -123,6 +152,8 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
       return { ok: true, email: c.email };
     },
   };
+  const NIVEIS = ['leitura', 'lancar', 'tudo'];
+  const tokensDe = async (espacoId, pessoaId) => (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('pessoa_id', pessoaId), Query.equal('espaco_id', espacoId), Query.limit(50)] })).rows;
   const resumo = (codigo) => createHash('sha256').update(String(codigo)).digest('hex');
   async function convite(codigo) {
     const c = (await db.listRows({ databaseId: BANCO, tableId: 'convites', queries: [Query.equal('codigo_hash', resumo(codigo ?? '')), Query.limit(1)] })).rows[0];

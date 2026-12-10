@@ -15,13 +15,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Montar
-        run: >
-          docker build -f servidor/Dockerfile
-          --build-arg APPWRITE_ENDPOINT="${{ vars.APPWRITE_ENDPOINT }}" --build-arg APPWRITE_PROJETO="${{ vars.APPWRITE_PROJETO }}"
-          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          -t $IMAGEM:latest -t $IMAGEM:${{ github.sha }} .
+        run: |
+          for alvo in site:latest mcp:mcp; do
+            docker build -f servidor/Dockerfile --target "${alvo%%:*}" \
+              --build-arg APPWRITE_ENDPOINT="${{ vars.APPWRITE_ENDPOINT }}" --build-arg APPWRITE_PROJETO="${{ vars.APPWRITE_PROJETO }}" \
+              --label org.opencontainers.image.source=https://github.com/${{ github.repository }} -t "$IMAGEM:${alvo##*:}" .
+          done
       - name: Ligar como no CasaOS e conferir
         run: |
           docker compose -f servidor/compose.yml up -d --pull never
@@ -31,12 +32,13 @@ jobs:
           curl -sSf http://localhost:8095/lancamentos | grep -q 'id="raiz"'
           curl -sSf http://localhost:8095/sw.js -o /dev/null
           curl -sSf "http://localhost:8095$(grep -oE '/assets/[^"]+\.js' inicio.html | head -1)" -o /dev/null
+          test "$(curl -s --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null -w '%{http_code}' -X POST http://localhost:8095/mcp)" = 401
           test "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' financas)" = "true 0"
       - name: Registro, se falhar
         if: failure()
-        run: docker logs financas || true
+        run: docker logs financas; docker logs financas-mcp
       - name: Publicar
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
           docker push $IMAGEM:latest
-          docker push $IMAGEM:${{ github.sha }}
+          docker push $IMAGEM:mcp

@@ -3,9 +3,9 @@ import { somar } from '../../dominio/saldo.ts';
 import type { Espaco, Lancamento, Linhas, Pessoa, Tabela } from '../../dominio/tipos.ts';
 import { hoje } from '../../dominio/mes.ts';
 import { iaSimulada } from './ia-simulada.ts';
-import { ErroAmigavel, novoId, type ConfigIa, type Servidor } from './servidor.ts';
+import { ErroAmigavel, novoId, type ConfigIa, type Servidor, type TokenIa } from './servidor.ts';
 
-type Banco = { sessao: Pessoa | null; espacos: Espaco[]; ia?: Omit<ConfigIa, 'podeMudar'> } & { [T in Tabela]: Linhas[T][] };
+type Banco = { sessao: Pessoa | null; espacos: Espaco[]; ia?: Omit<ConfigIa, 'podeMudar'>; tokens?: TokenIa[] } & { [T in Tabela]: Linhas[T][] };
 const CHAVE = 'financas-demo-2';
 const VAZIO: Banco = { sessao: null, espacos: [], contas: [], categorias: [], lancamentos: [], series: [], faturas: [], orcamentos: [], metas: [], metas_depositos: [], importacoes: [] };
 const simples = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
@@ -29,6 +29,7 @@ export function criarSimulado(guarda: Pick<Storage, 'getItem' | 'setItem'> = loc
     lancamentos: async (e, { de, ate, por = 'caixa_em' }) => lancamentos((l) => l.espaco_id === e && l[por] >= de && l[por] <= ate).sort((a, b) => b[por].localeCompare(a[por])),
     pendentes: async (e, ate) => lancamentos((l) => l.espaco_id === e && !l.efetivado_em && l.vence_em <= ate).sort((a, b) => a.vence_em.localeCompare(b.vence_em)),
     buscar: async (e, termo) => lancamentos((l) => l.espaco_id === e && simples(l.descricao).includes(simples(termo))).sort((a, b) => b.caixa_em.localeCompare(a.caixa_em)).slice(0, 100),
+    porIds: async (e, ids) => lancamentos((l) => l.espaco_id === e && ids.includes(l.id)),
     ligados: async (campo, id) => lancamentos((l) => l[campo] === id),
     somas: async (e, mes) => somar(lancamentos((l) => l.espaco_id === e), mes),
     contaTemLancamentos: async (id) => ler().lancamentos.some((l) => l.conta_id === id),
@@ -46,6 +47,11 @@ export function criarSimulado(guarda: Pick<Storage, 'getItem' | 'setItem'> = loc
       salvar: async (_, { chave, ...d }) => mudar((b) => { b.ia = { ...d, temChave: !!chave || !!b.ia?.temChave }; }),
       desligar: async () => mudar((b) => { b.ia = { url: '', modelo: null, liberdade: 'padrao', temChave: false }; }),
       conversar: async (_, mensagens) => { await new Promise((r) => setTimeout(r, 450)); return iaSimulada(mensagens, hoje()); },
+    },
+    tokens: {
+      listar: async () => ler().tokens ?? [],
+      criar: async (_, nome, nivel) => { const token = `fin_demonstracao${novoId()}`; mudar((b) => { b.tokens = [...(b.tokens ?? []), { id: novoId(), nome, nivel, final: token.slice(-4), criado_em: new Date().toISOString(), usado_em: null }]; }); return { token }; },
+      cancelar: async (_, id) => mudar((b) => { b.tokens = (b.tokens ?? []).filter((t) => t.id !== id); }),
     },
     convites: {
       membros: async () => { const p = ler().sessao!; return [{ ...p, dono: true }, { id: 'par', nome: 'Bruno Souza', email: 'bruno@exemplo.test', dono: false }]; },
