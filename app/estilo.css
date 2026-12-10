@@ -1,0 +1,92 @@
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Google Sans Flex';
+  font-weight: 1 1000;
+  font-display: swap;
+  src: url('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122, U+2212, U+FEFF;
+}
+
+:root {
+  color-scheme: light dark;
+  --fundo: light-dark(#eff4fb, #0d131b);
+  --papel: light-dark(#ffffff, #161e29);
+  --manso: light-dark(#f4f7fc, #1d2734);
+  --linha: light-dark(#e4ebf5, #293546);
+  --texto: light-dark(#26303e, #e9eff7);
+  --fraco: light-dark(#5c6a7d, #9dadc0);
+  --azul: light-dark(#1e86e0, #3b97ee);
+  --azul-forte: light-dark(#1469c2, #7dbdfb);
+  --azul-botao: light-dark(#1976d2, #1f74c9);
+  --azul-leve: light-dark(#e4f0fd, #182f4a);
+  --topo: light-dark(#1e86e0, #134a80);
+  --verde: light-dark(#0d7f48, #4fce8d);
+  --verde-vivo: light-dark(#17a05d, #1f9a5f);
+  --verde-leve: light-dark(#e2f5ea, #14352a);
+  --vermelho: light-dark(#c8322a, #ff8d84);
+  --vermelho-vivo: light-dark(#dd4b3e, #cf4a40);
+  --vermelho-leve: light-dark(#fdebe9, #43221f);
+  --ambar: light-dark(#8f5600, #ffc766);
+  --ambar-leve: light-dark(#fff3dc, #3d2f12);
+  --sombra: 0 1px 2px light-dark(rgb(40 80 140 / .06), rgb(0 0 0 / .3)), 0 8px 24px light-dark(rgb(40 80 140 / .055), rgb(0 0 0 / .15));
+}
+:root[data-tema='claro'] { color-scheme: light; }
+:root[data-tema='escuro'] { color-scheme: dark; }
+
+@theme inline {
+  --font-sans: 'Google Sans Flex', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --color-fundo: var(--fundo); --color-papel: var(--papel); --color-manso: var(--manso); --color-linha: var(--linha);
+  --color-texto: var(--texto); --color-fraco: var(--fraco);
+  --color-azul: var(--azul); --color-azul-forte: var(--azul-forte); --color-azul-botao: var(--azul-botao); --color-azul-leve: var(--azul-leve); --color-topo: var(--topo);
+  --color-verde: var(--verde); --color-verde-vivo: var(--verde-vivo); --color-verde-leve: var(--verde-leve);
+  --color-vermelho: var(--vermelho); --color-vermelho-vivo: var(--vermelho-vivo); --color-vermelho-leve: var(--vermelho-leve);
+  --color-ambar: var(--ambar); --color-ambar-leve: var(--ambar-leve);
+  --shadow-cartao: var(--sombra);
+  --radius-cartao: 22px;
+  --ease-sai: cubic-bezier(.2, .8, .2, 1);
+  --animate-surgir: surgir .18s var(--ease-sai);
+  --animate-brotar: brotar .16s var(--ease-sai);
+  --animate-subir: subir .34s var(--ease-sai);
+  --animate-entrar-esq: entrar-esq .3s var(--ease-sai);
+  --animate-brilho: brilho 1.4s ease-in-out infinite;
+}
+@keyframes surgir { from { opacity: 0; } }
+@keyframes brotar { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
+@keyframes subir { from { transform: translateY(100%); } }
+@keyframes entrar-esq { from { transform: translateX(-100%); } }
+@keyframes brilho { 50% { opacity: .45; } }
+
+@layer base {
+  html { background: var(--fundo); color: var(--texto); -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }
+  body { min-height: 100dvh; font-size: 15px; line-height: 1.4; font-weight: 420; overscroll-behavior-y: none; }
+  button { cursor: pointer; }
+  button:disabled { cursor: default; }
+  h1, h2, h3 { text-wrap: balance; }
+  :focus-visible { outline: 2px solid var(--azul); outline-offset: 2px; }
+  ::placeholder { color: var(--fraco); opacity: 1; }
+  ::selection { background: color-mix(in srgb, var(--azul) 28%, transparent); }
+  input[type='date'], input[type='month'] { min-width: 0; }
+  * { scrollbar-width: thin; scrollbar-color: var(--linha) transparent; }
+}
+
+[list]::-webkit-calendar-picker-indicator { display: none !important; }
+@utility num { white-space: nowrap; }
+:root[data-oculto] .num { filter: blur(.42em); user-select: none; }
+@utility toque {
+  @media (hover: hover) { &:hover:not(:disabled) { background-color: var(--manso); } }
+  &:active:not(:disabled) { background-color: var(--linha); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+@keyframes crescer { from { transform: scaleX(0); } }
+@keyframes descerlinha { from { transform: scaleY(0); } }
+
+/* No papel: sempre claro, sem fundo e sem avisos por cima. */
+@media print {
+  :root, :root[data-tema] { color-scheme: light; }
+  body { background: #fff; }
+  [data-sonner-toaster] { display: none; }
+}

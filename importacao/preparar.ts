@@ -1,0 +1,129 @@
+// Transforma o que foi lido do Minhas Finanças em contas, categorias e lançamentos do app.
+import { CORES } from '../dominio/categorias-sugeridas.ts';
+import { bancoPeloNome } from '../dominio/bancos.ts';
+import { impressao } from '../dominio/impressao.ts';
+import { novoLancamento, type Contexto } from '../dominio/lancamento.ts';
+import { diaNoMes, somarMeses } from '../dominio/mes.ts';
+import type { Categoria, Conta, Lancamento, Serie, TipoConta } from '../dominio/tipos.ts';
+import { corrigirAcentos, lerCsv, type Importado } from './minhas-financas.ts';
+
+const ehDespesas = (t: string) => /^﻿?"?Descri/.test(t);
+/** Vários meses de uma vez. Se dois arquivos trazem a mesma linha, ela conta uma vez só. */
+export function juntarArquivos(textos: string[]): { extrato: string | null; despesas: string | null } {
+  const unir = (arquivos: string[], cabecalho: boolean) => {
+    if (!arquivos.length) return null;
+    const total = new Map<string, number>(), escrever = (l: string[]) => l.map((c) => `"${c.replaceAll('"', '""')}"`).join(',');
+    let topo = '';
+    for (const t of arquivos) {
+      const linhas = lerCsv(corrigirAcentos(t.replace(/^﻿/, ''))).map(escrever), daqui = new Map<string, number>();
+      if (cabecalho) { const c = linhas.shift() ?? ''; if (topo && c !== topo) throw new Error('Os arquivos de despesas têm colunas diferentes. Exporte todos do mesmo jeito.'); topo = c; }
+      for (const l of linhas) daqui.set(l, (daqui.get(l) ?? 0) + 1);
+      for (const [l, n] of daqui) total.set(l, Math.max(total.get(l) ?? 0, n));
+    }
+    return [...(cabecalho ? [topo] : []), ...[...total].flatMap(([l, n]) => Array<string>(n).fill(l))].join('\n');
+  };
+  return { extrato: unir(textos.filter((t) => !ehDespesas(t)), false), despesas: unir(textos.filter(ehDespesas), true) };
+}
+
+export type Item = Importado & { chave: string };
+const textoDa = (i: Importado) => ['mf', i.conta, i.conta_destino ?? '', i.descricao, Math.abs(i.valor), i.lancado_em, i.vence_em, i.parcela ?? ''].join('|');
+/** Duas compras iguais no mesmo dia são duas; a mesma linha importada de novo é uma. */
+export function marcar(itens: Importado[]): Item[] {
+  const vistos = new Map<string, number>();
+  return itens.map((i) => { const t = textoDa(i), n = (vistos.get(t) ?? 0) + 1; vistos.set(t, n); return { ...i, chave: impressao(`${t}|${n}`) }; });
+}
+
+/** Completa as parcelas que ainda vão vencer e não vieram no arquivo. */
+export function parcelasQueFaltam(itens: Importado[]): Importado[] {
+  const grupos = new Map<string, Importado[]>();
+  for (const i of itens) if (i.parcela && i.parcelas && !i.divisao) { const k = `${i.conta}|${i.descricao}|${i.parcelas}|${i.lancado_em}`; grupos.set(k, [...(grupos.get(k) ?? []), i]); }
+  return [...grupos.values()].flatMap((g) => {
+    const ultima = g.reduce((a, b) => (a.parcela! > b.parcela! ? a : b)), dia = Number(ultima.vence_em.slice(8));
+    return Array.from({ length: ultima.parcelas! - ultima.parcela! }, (_, n): Importado => ({ ...ultima, parcela: ultima.parcela! + n + 1, vence_em: diaNoMes(somarMeses(ultima.vence_em.slice(0, 7), n + 1), dia), efetivado_em: null, confirmar: false }));
+  });
+}
+
+const plano = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+export const acharConta = (nome: string, contas: Conta[]) => contas.find((c) => c.tipo !== 'cartao' && plano(c.nome) === plano(nome));
+export function tipoProvavel(nome: string): TipoConta {
+  const n = plano(nome);
+  return /carteira|dinheiro|especie/.test(n) ? 'dinheiro' : /poupanca|reserva|cofrinho|caixinha/.test(n) ? 'poupanca' : /\bva\b|\bvr\b|vale|alimentacao|refeicao|beneficio|flash|alelo|sodexo|pluxee|ticket|caju|swile/.test(n) ? 'beneficio' : /invest|corretora|tesouro|cdb/.test(n) ? 'investimento' : 'corrente';
+}
+
+/** O que já está no app: pela impressão digital, ou porque parece igual (mesma conta, valor e vencimento). */
+export function conferir(itens: Item[], existentes: Lancamento[], contaDe: (nome: string) => string | null): Map<string, 'repetido' | 'parecido'> {
+  const chaves = new Set(existentes.map((l) => l.origem_chave?.split('.')[0]).filter(Boolean)), iguais = new Map<string, number>(), r = new Map<string, 'repetido' | 'parecido'>();
+  for (const l of existentes) if (!l.origem_chave) { const k = `${l.conta_id}|${Math.abs(l.valor)}|${l.vence_em}`; iguais.set(k, (iguais.get(k) ?? 0) + 1); }
+  for (const i of itens) {
+    if (chaves.has(i.chave)) { r.set(i.chave, 'repetido'); continue; }
+    const id = contaDe(i.conta), k = `${id}|${Math.abs(i.valor)}|${i.vence_em}`, n = iguais.get(k) ?? 0;
+    if (id && n > 0) { r.set(i.chave, 'parecido'); iguais.set(k, n - 1); }
+  }
+  return r;
+}
+
+/** `saldoHoje` acerta o saldo inicial da conta nova, já que o arquivo não traz o histórico inteiro. */
+export type Destino = { id: string } | { nova: TipoConta; saldoHoje?: number | null };
+export type Pronto = { contas: Conta[]; categorias: Categoria[]; series: Serie[]; /** Cada grupo é gravado inteiro ou não é gravado. */ grupos: Lancamento[][] };
+
+export function montar(itens: Item[], o: { espacoId: string; ctx: Contexto; importacaoId: string; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
+  const r: Pronto = { contas: [], categorias: [], series: [], grupos: [] }, contaPorNome = new Map<string, Conta>(), base = { espaco_id: o.espacoId, dono_id: o.ctx.pessoaId, compartilhado: o.compartilhado };
+  const conta = (nome: string): Conta => {
+    const pronta = contaPorNome.get(nome);
+    if (pronta) return pronta;
+    const d = o.destinos[nome], existente = d && 'id' in d ? o.contas.find((c) => c.id === d.id) : undefined;
+    const c: Conta = existente ?? { ...base, id: o.ctx.novoId(), nome: nome.slice(0, 80), tipo: d && 'nova' in d ? d.nova : 'corrente', saldo_inicial: 0, no_total: true, arquivada: false, cor: bancoPeloNome(nome)?.cor ?? CORES[(o.contas.length + r.contas.length) % CORES.length]!, icone: null, ordem: o.contas.length + r.contas.length, limite: null, dia_vencimento: null, fechamento_regra: null, fechamento_valor: null, conta_pagamento_id: null, final_cartao: null };
+    if (!existente) r.contas.push(c);
+    contaPorNome.set(nome, c);
+    return c;
+  };
+  const categoria = (tipo: 'despesa' | 'receita', nome?: string, filha?: string): string | null => {
+    if (!nome) return null;
+    const todas = () => [...o.categorias, ...r.categorias], achar = (n: string, pai: string | null) => todas().find((c) => c.tipo === tipo && c.pai_id === pai && plano(c.nome) === plano(n));
+    let mae = achar(nome, null);
+    if (!mae) { const n = todas().filter((c) => c.tipo === tipo && !c.pai_id).length; mae = { id: o.ctx.novoId(), espaco_id: o.espacoId, nome: nome.slice(0, 60), tipo, pai_id: null, cor: CORES[(n * 5) % CORES.length]!, icone: 'category', arquivada: false }; r.categorias.push(mae); }
+    if (!filha || plano(filha) === plano(nome)) return mae.id;
+    let f = achar(filha, mae.id);
+    if (!f) { f = { id: o.ctx.novoId(), espaco_id: o.espacoId, nome: filha.slice(0, 60), tipo, pai_id: mae.id, cor: null, icone: null, arquivada: false }; r.categorias.push(f); }
+    return f.id;
+  };
+  const ctx: Contexto = { ...o.ctx, origem: 'importacao' }, serieDe = new Map<string, string>(), ultimas = new Map<string, { i: Item; l: Lancamento }>();
+  const simples = (i: Importado, chave: string, extra: Partial<Lancamento> = {}): Lancamento => {
+    // O arquivo não traz as compras do cartão, então a fatura paga entra como uma despesa só.
+    const tipo = i.tipo === 'receita' ? 'receita' : 'despesa', c = conta(i.conta), valor = tipo === 'receita' ? Math.abs(i.valor) : i.valor > 0 && i.tipo === 'indefinido' ? -i.valor : i.valor;
+    return novoLancamento(c, ctx, { tipo, descricao: i.descricao.slice(0, 200), valor, categoria_id: i.tipo === 'pagamento_fatura' && !i.categoria ? categoria('despesa', 'Fatura de cartão') : categoria(tipo, i.categoria, i.subcategoria), lancado_em: i.lancado_em, vence_em: i.vence_em, efetivado_em: i.efetivado_em, observacoes: i.observacoes ?? null, etiquetas: i.etiquetas.map((e) => e.replace(/^#/, '').slice(0, 40)).slice(0, 20), parcela: i.parcela ?? null, parcelas: i.parcelas ?? null, origem_chave: chave, importacao_id: o.importacaoId, ...extra });
+  };
+  for (const i of itens) {
+    if (i.tipo === 'transferencia' && i.conta_destino) {
+      const grupo_id = o.ctx.novoId(), [de, para] = [conta(i.conta), conta(i.conta_destino)], x = { tipo: 'transferencia' as const, descricao: i.descricao.slice(0, 200), lancado_em: i.lancado_em, vence_em: i.vence_em, efetivado_em: i.efetivado_em, observacoes: i.observacoes ?? null, grupo_id, grupo_tipo: 'transferencia' as const, importacao_id: o.importacaoId };
+      r.grupos.push([novoLancamento(de, ctx, { ...x, valor: -Math.abs(i.valor), origem_chave: i.chave }), novoLancamento(para, ctx, { ...x, valor: Math.abs(i.valor), origem_chave: `${i.chave}.2` })]);
+      continue;
+    }
+    if (i.divisao) { const grupo_id = o.ctx.novoId(); r.grupos.push(i.divisao.map((p, n) => simples(p, n ? `${i.chave}.${n + 1}` : i.chave, { grupo_id, grupo_tipo: 'divisao' }))); continue; }
+    const l = simples(i, i.chave), fixa = i.recorrencia === 'fixa';
+    if ((fixa && o.repetirFixas) || i.parcelas) {
+      const k = impressao(`serie|${o.espacoId}|${l.conta_id}|${i.descricao}|${fixa ? 'fixa' : `${i.parcelas}|${i.lancado_em}`}`);
+      serieDe.set(i.chave, k); l.serie_id = k;
+      const u = ultimas.get(k);
+      if (!u || u.l.vence_em < l.vence_em) ultimas.set(k, { i, l });
+    }
+    r.grupos.push([l]);
+  }
+  for (const [nome, c] of contaPorNome) {
+    const d = o.destinos[nome];
+    if (d && 'nova' in d && typeof d.saldoHoje === 'number') c.saldo_inicial = d.saldoHoje - r.grupos.flat().reduce((t, l) => (l.conta_id === c.id && l.efetivado_em ? t + l.valor : t), 0);
+  }
+  const jaTem = new Set(o.series.map((s) => s.id));
+  for (const [id, { i, l }] of ultimas) {
+    if (jaTem.has(id)) continue;
+    r.series.push({ id, espaco_id: l.espaco_id, dono_id: l.dono_id, compartilhado: l.compartilhado, tipo: i.parcelas ? 'parcelada' : 'fixa', frequencia: 'mensal', lancamento_tipo: l.tipo as 'despesa', descricao: l.descricao, valor: l.valor, conta_id: l.conta_id, conta_destino_id: null, categoria_id: l.categoria_id, inicia_em: l.vence_em, termina_em: null, parcela_inicial: 1, parcelas: i.parcelas ?? null, gerada_ate: i.parcelas ? null : l.vence_em.slice(0, 7), ativa: true });
+  }
+  return r;
+}
+
+/** Junta os grupos em gravações de até `maximo`, sem separar as partes de uma transferência. */
+export function emLotes(grupos: Lancamento[][], maximo: number): Lancamento[][] {
+  const lotes: Lancamento[][] = [[]];
+  for (const g of grupos) { if (lotes.at(-1)!.length + g.length > maximo) lotes.push([]); lotes.at(-1)!.push(...g); }
+  return lotes.filter((l) => l.length);
+}

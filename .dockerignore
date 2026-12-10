@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env*
+*.csv
+*.xlsx
+*.ofx
+android
+apk
+referencias
+saida
+.claude

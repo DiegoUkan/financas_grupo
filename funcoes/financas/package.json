@@ -1,0 +1,7 @@
+{
+  "name": "funcao-financas",
+  "private": true,
+  "type": "module",
+  "main": "main.js",
+  "dependencies": { "node-appwrite": "^33.0.0" }
+}

@@ -1,0 +1,24 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.exemplo
+# extratos reais nunca entram no repositório
+*.csv
+*.xlsx
+*.ofx
+saida/
+
+# imagens de terceiros, só para consulta
+referencias/
+
+# app do Android já montado
+apk/
+
+# anotações internas e arquivos desta máquina
+ANDAMENTO.md
+PLANO.md
+.claude/
+android/assinatura.properties
+*.jks
+*.keystore

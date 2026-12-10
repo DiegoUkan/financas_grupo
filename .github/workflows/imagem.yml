@@ -1,0 +1,42 @@
+# A cada envio para main: testa, monta o site, liga o contêiner de verdade e só então publica a imagem.
+name: Imagem do site
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  packages: write
+concurrency: imagem
+env:
+  IMAGEM: ghcr.io/diegoukan/financas_grupo
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Montar
+        run: >
+          docker build -f servidor/Dockerfile
+          --build-arg APPWRITE_ENDPOINT="${{ vars.APPWRITE_ENDPOINT }}" --build-arg APPWRITE_PROJETO="${{ vars.APPWRITE_PROJETO }}"
+          --label org.opencontainers.image.source=https://github.com/${{ github.repository }}
+          -t $IMAGEM:latest -t $IMAGEM:${{ github.sha }} .
+      - name: Ligar como no CasaOS e conferir
+        run: |
+          docker compose -f servidor/compose.yml up -d --pull never
+          curl -sSf --retry 10 --retry-delay 1 --retry-all-errors http://localhost:8095/ -o inicio.html -D topo.txt
+          grep -q 'id="raiz"' inicio.html
+          grep -qi '^content-security-policy:' topo.txt
+          curl -sSf http://localhost:8095/lancamentos | grep -q 'id="raiz"'
+          curl -sSf http://localhost:8095/sw.js -o /dev/null
+          curl -sSf "http://localhost:8095$(grep -oE '/assets/[^"]+\.js' inicio.html | head -1)" -o /dev/null
+          test "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' financas)" = "true 0"
+      - name: Registro, se falhar
+        if: failure()
+        run: docker logs financas || true
+      - name: Publicar
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker push $IMAGEM:latest
+          docker push $IMAGEM:${{ github.sha }}

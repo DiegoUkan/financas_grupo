@@ -1,0 +1,9 @@
+{
+  "appId": "com.diegoukan.financas",
+  "appName": "Finanças",
+  "webDir": "dist",
+  "backgroundColor": "#eff4fb",
+  "loggingBehavior": "none",
+  "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false },
+  "plugins": { "SystemBars": { "initialViewportFitValueHint": "cover", "style": "DARK" } }
+}

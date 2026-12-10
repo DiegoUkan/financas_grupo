@@ -1,0 +1,59 @@
+{
+  "name": "financas",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "tipos": "tsc --noEmit",
+    "banco": "node --env-file-if-exists=.env.local banco/aplicar.ts",
+    "banco:aplicar": "node --env-file-if-exists=.env.local banco/aplicar.ts --aplicar",
+    "importar:conferir": "node importacao/conferir.ts",
+    "dev": "vite",
+    "demo": "vite --mode demo",
+    "build": "tsc --noEmit && vite build",
+    "previa": "vite preview",
+    "test": "node --test \"testes/**/*.teste.ts\"",
+    "funcao": "node --env-file-if-exists=.env.local funcoes/publicar.ts",
+    "funcao:publicar": "node --env-file-if-exists=.env.local funcoes/publicar.ts --publicar",
+    "android": "npm run build && cap sync android",
+    "percurso": "node ferramentas/percurso.mjs",
+    "apk": "node ferramentas/apk.mjs",
+    "importar": "node --env-file-if-exists=.env.local importacao/enviar.ts",
+    "importar:gravar": "node --env-file-if-exists=.env.local importacao/enviar.ts --gravar"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/core": "^9.1.1",
+    "@fontsource-variable/google-sans-flex": "^5.3.5",
+    "@tanstack/query-async-storage-persister": "^5.108.7",
+    "@tanstack/react-query": "^5.108.7",
+    "@tanstack/react-query-persist-client": "^5.108.7",
+    "appwrite": "^30.0.0",
+    "cmdk": "^1.1.1",
+    "d3-shape": "^3.2.1",
+    "idb-keyval": "^6.3.0",
+    "motion": "^15.0.2",
+    "node-appwrite": "^33.0.0",
+    "radix-ui": "^1.8.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.4",
+    "sonner": "^2.0.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.1.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/d3-shape": "^3.2.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "playwright-core": "^1.65.2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2"
+  }
+}

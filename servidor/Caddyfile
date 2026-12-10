@@ -1,0 +1,29 @@
+# Entrega os arquivos da pasta dist. O HTTPS fica por conta da Cloudflare, na frente.
+:80 {
+	root * /site
+	encode zstd gzip
+
+	# Os arquivos de /assets mudam de nome a cada versão, então podem ser guardados para sempre.
+	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	@sempreNovo not path /assets/*
+	header @sempreNovo Cache-Control "no-cache"
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-JP8HUuWATshC6FjWe6fsuwOA1LvmVvjrg3xRLlE3Wok='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://appwrite.diegoukan.com wss://appwrite.diegoukan.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# Arquivo que não existe em /assets é erro de verdade; qualquer outro endereço abre o app.
+	handle /assets/* {
+		file_server
+	}
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

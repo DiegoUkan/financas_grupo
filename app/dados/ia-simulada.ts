@@ -1,0 +1,38 @@
+// IA de mentira da demonstração: entende poucas frases, só para mostrar o assistente sem chave nenhuma.
+import type { MensagemIa } from './ferramentas.ts';
+
+const plano = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+const CATEGORIAS: [RegExp, string][] = [[/mercado|feira|padaria/, 'Mercado'], [/almoco|lanche|restaurante|pizza|jantar/, 'Restaurante e lanche'], [/gasolina|posto|combustivel/, 'Combustível'], [/farmacia|remedio/, 'Saúde'], [/cinema|passeio/, 'Lazer']];
+let n = 0;
+const chamar = (nome: string, dados: object): MensagemIa => ({ role: 'assistant', content: null, tool_calls: [{ id: `demo${++n}`, type: 'function', function: { name: nome, arguments: JSON.stringify(dados) } }] });
+const dizer = (content: string): MensagemIa => ({ role: 'assistant', content });
+
+export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
+  const i = mensagens.findLastIndex((m) => m.role === 'user'), pedido = mensagens[i]?.content ?? '', p = plano(pedido), depois = mensagens.slice(i + 1), ultima = depois.findLast((m) => m.role === 'tool'), mes = hoje.slice(0, 7), de = `${mes}-01`, ate = `${mes}-31`.replace(/(02)-31$/, '$1-28').replace(/(04|06|09|11)-31$/, '$1-30');
+  const chamou = depois.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name), valor = Number((/(\d[\d.]*(?:,\d{1,2})?)/.exec(p)?.[1] ?? '').replace(/\./g, '').replace(',', '.'));
+  if (ultima) {
+    const t = ultima.content ?? '';
+    if (t.startsWith('Erro:')) return dizer(`Não consegui. ${t.slice(6)}`);
+    if (t.startsWith('Feito:')) return dizer('Pronto. Se algo saiu errado, dá para desfazer logo acima.');
+    if (t.includes('recusou')) return dizer('Tudo bem, não mudei nada.');
+    if (chamou.at(-1) === 'abrir_relatorio') return dizer('Seu relatório está pronto, é só abrir.');
+    const j = JSON.parse(t) as { saidas?: string; quantidade?: number; saldo_atual?: string; previsto_no_fim_do_mes?: string; cartoes?: { nome: string; falta_pagar: string; vence_em: string }[]; lancamentos?: { ref: string; descricao: string; valor: string; data: string; situacao: string }[] };
+    if (/exclu|apag/.test(p) && j.lancamentos?.length) return chamar('excluir_lancamentos', { refs: [j.lancamentos[0]!.ref] });
+    if (/efetiv|marc|paguei/.test(p) && j.lancamentos?.length) return chamar('alterar_lancamentos', { refs: j.lancamentos.filter((l) => l.situacao === 'pendente' && l.data <= hoje).map((l) => l.ref).slice(0, 10), mudancas: { pago: true } });
+    if (j.cartoes && /fatura|cart/.test(p)) return dizer(j.cartoes.map((c) => `**${c.nome}**: faltam **${c.falta_pagar}**, vence em ${c.vence_em.slice(8)}/${c.vence_em.slice(5, 7)}.`).join('\n'));
+    if (j.saldo_atual) return dizer(`Seu saldo atual é **${j.saldo_atual}**. Até o fim do mês, a previsão é **${j.previsto_no_fim_do_mes}**.`);
+    if (/venc/.test(p)) return dizer(j.lancamentos?.length ? `Ainda vencem neste mês:\n${j.lancamentos.map((l) => `- **${l.descricao}**, ${l.valor.replace('-', '')}, dia ${l.data.slice(8)}`).join('\n')}` : 'Nada a vencer neste mês.');
+    return dizer(`Você gastou **${j.saidas}** em ${j.quantidade} lançamentos neste mês.`);
+  }
+  if (/relatorio|grafico/.test(p)) return chamar('abrir_relatorio', { de: `${mes.slice(0, 4)}-01-01`, ate, tipo: 'despesa', agrupar: 'categoria' });
+  if (/venc/.test(p)) return chamar('consultar_lancamentos', { de: hoje, ate, situacao: 'pendentes', tipo: 'despesa' });
+  if (/efetiv|marc/.test(p)) return chamar('consultar_lancamentos', { de, ate: hoje, situacao: 'pendentes', tipo: 'despesa' });
+  if (/exclu|apag/.test(p)) return chamar('consultar_lancamentos', { de, ate, texto: p.replace(/.*(exclu\w*|apag\w*)\s+(o |a |os |as )?/, '').trim() });
+  if (/fatura|cartao|saldo|quanto tenho/.test(p)) return chamar('consultar_saldos', {});
+  if (/quanto/.test(p)) { const c = CATEGORIAS.find(([r]) => r.test(p)); return chamar('consultar_lancamentos', { de, ate, tipo: 'despesa', ...(c ? { categorias: [c[1]] } : {}) }); }
+  if (valor > 0) {
+    const receita = /recebi|ganhei|salario/.test(p), c = CATEGORIAS.find(([r]) => r.test(p)), descricao = /(?:no|na|com|em|de|do|da) ([\p{L} ]+?)(?: no | na | hoje| ontem| em \d|$)/u.exec(pedido.replace(/[\d.,]+( reais)?/g, '').trim())?.[1] ?? (receita ? 'Recebimento' : 'Despesa'), vezes = /(\d+)\s*(x|vezes)/.exec(p);
+    return chamar('criar_lancamentos', { itens: [{ tipo: receita ? 'receita' : 'despesa', descricao: descricao.charAt(0).toUpperCase() + descricao.slice(1), valor, conta: /cartao|credito/.test(p) ? 'Nubank (cartão)' : 'Nubank', ...(c && !receita ? { categoria: c[1] } : {}), ...(vezes ? { parcelas: Number(vezes[1]) } : {}) }] });
+  }
+  return dizer('Esta é a demonstração e entendo poucas frases. Tente "gastei 45,90 no mercado" ou "quanto gastei este mês?". Com a sua chave de IA configurada, dá para falar do seu jeito.');
+}

@@ -1,0 +1,35 @@
+# Para o CasaOS: App Store > Instalação personalizada > Importar > colar tudo.
+# É só o site. Os dados ficam no Appwrite, e este contêiner não mexe nele.
+name: financas
+services:
+  financas:
+    image: ghcr.io/diegoukan/financas_grupo:latest
+    container_name: financas
+    restart: unless-stopped
+    ports:
+      - target: 80
+        published: "8095"
+        protocol: tcp
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+      - /tmp
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    security_opt:
+      - no-new-privileges:true
+x-casaos:
+  architectures:
+    - amd64
+  main: financas
+  category: Finance
+  icon: https://raw.githubusercontent.com/DiegoUkan/financas_grupo/main/publico/icone-192.png
+  title:
+    en_us: Finanças
+    pt_br: Finanças
+  scheme: http
+  port_map: "8095"
+  index: /
