@@ -167,7 +167,7 @@ async function mudar(a: Acesso, l: Lancamento, m: Args, h: string): Promise<{ op
   }
   const depois = montarLancamento({
     tipo: l.tipo as 'despesa' | 'receita', descricao: m['descricao'] ? String(m['descricao']) : l.descricao, valor: m['valor'] !== undefined ? centavosDe(m['valor']) : Math.abs(l.valor),
-    categoria_id: m['categoria'] ? categoria(a, m['categoria'], l.tipo as 'despesa' | 'receita').id : l.categoria_id, lancado_em, vence_em, efetivado_em, observacoes: l.observacoes, etiquetas: l.etiquetas,
+    categoria_id: m['categoria'] ? categoria(a, m['categoria'], l.tipo as 'despesa' | 'receita').id : l.categoria_id, lancado_em, vence_em, efetivado_em, observacoes: l.observacoes, etiquetas: l.etiquetas, estorno: l.tipo === 'despesa' && l.valor > 0,
   }, c, a.ctx, l);
   return { ops: [atualizar('lancamentos', depois)], depois };
 }
@@ -184,7 +184,7 @@ export async function executar(nome: string, bruto: string, a: Acesso, total: bo
       return { texto: JSON.stringify({
         periodo: [f.de, f.ate], quantidade: ls.length, entradas: reais(entradas), saidas: reais(saidas), resultado: reais(entradas - saidas),
         ...(f.agrupar !== 'nada' ? { grupos: agrupar(ls, f, a.categorias, a.contas).slice(0, 30).map((g) => ({ nome: g.mae ? `${g.mae} › ${g.nome}` : g.nome, entradas: reais(g.entradas), saidas: reais(g.saidas), quantidade: g.linhas.length })) } : {}),
-        lancamentos: ls.slice(0, 40).map((l) => ({ ref: referencia(a, l), descricao: l.descricao, valor: reais(l.valor), data: ehCartao(a, l.conta_id) ? l.lancado_em : l.vence_em, categoria: nomeCategoria(a, l.categoria_id), conta: nomeConta(a, l.conta_id), situacao: situacao(a, l), ...(l.parcelas ? { parcela: `${l.parcela}/${l.parcelas}` } : {}) })), ...(ls.length > 40 ? { aviso: 'Só os 40 mais recentes. Os totais contam todos.' } : {}),
+        lancamentos: ls.slice(0, 40).map((l) => ({ ref: referencia(a, l), descricao: l.descricao, valor: reais(l.valor), data: ehCartao(a, l.conta_id) ? l.lancado_em : l.vence_em, categoria: nomeCategoria(a, l.categoria_id), conta: nomeConta(a, l.conta_id), situacao: situacao(a, l), ...(l.parcela && l.parcelas ? { parcela: `${l.parcela}/${l.parcelas}` } : {}) })), ...(ls.length > 40 ? { aviso: 'Só os 40 mais recentes. Os totais contam todos.' } : {}),
       }) };
     }
     if (nome === 'consultar_saldos') {

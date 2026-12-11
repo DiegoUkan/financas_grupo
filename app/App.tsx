@@ -20,6 +20,8 @@ const Contas = sob(() => import('./telas/Contas.tsx'), 'Contas'), Cartoes = sob(
 const Orcamentos = sob(() => import('./telas/Orcamentos.tsx'), 'Orcamentos'), Metas = sob(() => import('./telas/Metas.tsx'), 'Metas'), Graficos = sob(() => import('./telas/Graficos.tsx'), 'Graficos');
 const Relatorios = sob(() => import('./telas/Relatorios.tsx'), 'Relatorios'), Assistente = sob(() => import('./telas/Assistente.tsx'), 'Assistente'), Importar = sob(() => import('./telas/Importar.tsx'), 'Importar'), Ajustes = sob(() => import('./telas/Ajustes.tsx'), 'Ajustes'), Convite = sob(() => import('./telas/Convite.tsx'), 'Convite'), Avisos = sob(() => import('./telas/Avisos.tsx'), 'Avisos');
 
+const JanelaCartao = lazy(async () => ({ default: (await import('./telas/JanelaCartao.tsx')).JanelaCartao })), JanelaConta = lazy(async () => ({ default: (await import('./telas/JanelaConta.tsx')).JanelaConta }));
+
 const Carregando = () => <main className="grid min-h-dvh place-items-center" role="status" aria-label="Carregando"><Marca className="size-14 animate-pulse" /></main>;
 
 export function App() {
@@ -86,6 +88,10 @@ function Dentro({ pessoa, espacos }: { pessoa: Pessoa; espacos: Espaco[] }) {
       </Casca>
       {aberta?.janela === 'lancamento' && <FormLancamento key={aberta.n} {...aberta} aoFechar={fechar} />}
       {aberta?.janela === 'fatura' && <PagarFatura key={aberta.n} {...aberta} aoFechar={fechar} />}
+      <Suspense fallback={null}>
+        {aberta?.janela === 'cartao' && <JanelaCartao key={aberta.n} {...aberta} aoFechar={fechar} />}
+        {aberta?.janela === 'conta' && <JanelaConta key={aberta.n} {...aberta} aoFechar={fechar} />}
+      </Suspense>
       {aberta?.janela === 'busca' && <Busca key={aberta.n} aoFechar={fechar} />}
     </ContextoSessao>
   );

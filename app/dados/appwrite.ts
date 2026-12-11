@@ -1,5 +1,5 @@
 import { Account, AppwriteException, Client, ExecutionMethod, Functions, Permission, Query, Role, TablesDB, Teams } from 'appwrite';
-import { fimDoMes, inicioDoMes } from '../../dominio/mes.ts';
+import { fimDoMes, hoje, inicioDoMes } from '../../dominio/mes.ts';
 import { pendenteDesde } from '../../dominio/saldo.ts';
 import type { Lancamento, Linhas, Operacao, Somas } from '../../dominio/tipos.ts';
 import type { MensagemIa } from './ferramentas.ts';
@@ -105,7 +105,7 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
         somaPorConta(e, [Query.lessThanEqual('efetivado_em', fim)]),
         somaPorConta(e, [Query.isNull('efetivado_em'), Query.between('vence_em', pendenteDesde(mes), fim)]),
         somaPorConta(e, [Query.lessThanEqual('caixa_em', fim)]),
-        somaPorConta(e, []),
+        somaPorConta(e, [Query.lessThanEqual('lancado_em', hoje())]),
       ]);
       return { antes, ate, pendente, vencido, total };
     }),

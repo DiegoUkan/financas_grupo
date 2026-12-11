@@ -1,14 +1,15 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState } from 'react';
-import { faturaDaCompra } from '../../dominio/cartao.ts';
+import { datasDaFatura, faturaDaCompra } from '../../dominio/cartao.ts';
 import { dividir, MAX_PARCELAS, montarLancamento, montarParcelas, montarTransferencia, reais, type Rascunho } from '../../dominio/lancamento.ts';
-import { diaCurto, hoje, mesCurto, nomeDoMes, somarDias } from '../../dominio/mes.ts';
+import { mudarDeFatura } from '../../dominio/fatura.ts';
+import { diaCurto, hoje, mesCurto, mesesEntre, nomeDoMes, somarDias, somarMeses } from '../../dominio/mes.ts';
 import { editarProximos, gerarFixas, proximosDaSerie } from '../../dominio/series.ts';
 import { FREQUENCIAS, type Conta, type Frequencia, type Lancamento, type Operacao, type Serie } from '../../dominio/tipos.ts';
 import { nomeDaConta, useCategorias, useContas, useContexto, useGravar, useLista } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { atualizar, criar, excluir, novoId } from '../dados/servidor.ts';
-import { Area, Campo, Chave, Data, Dinheiro, Escolha, Texto, type Opcao } from '../ui/Campos.tsx';
+import { Area, Campo, Chave, Contador, Data, Dinheiro, Escolha, Setas, Texto, type Opcao } from '../ui/Campos.tsx';
 import { Icone } from '../ui/Icone.tsx';
 import { Janela } from '../ui/Janela.tsx';
 import { Abas, Botao, BotaoIcone, cx, Erro, Fichas, MenuMais, Valor } from '../ui/pecas.tsx';
@@ -19,41 +20,46 @@ type Alcance = 'este' | 'proximos' | 'todos';
 export const NOMES_FREQUENCIA: Record<Frequencia, string> = { semanal: 'Toda semana', quinzenal: 'A cada 2 semanas', mensal: 'Todo mês', bimestral: 'A cada 2 meses', trimestral: 'A cada 3 meses', semestral: 'A cada 6 meses', anual: 'Todo ano' };
 const TITULOS: Record<Tipo, string> = { despesa: 'despesa', receita: 'receita', transferencia: 'transferência' };
 
-export const opcoesDeConta = (contas: Conta[]): Opcao[] => contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone, detalhe: c.tipo === 'cartao' ? 'Cartão de crédito' : undefined, busca: c.tipo === 'cartao' ? 'cartao credito' : '' }));
+export const opcoesDeConta = (contas: Conta[]): Opcao[] => contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone, bandeira: c.bandeira, quadrado: c.tipo === 'cartao', detalhe: c.tipo === 'cartao' ? 'Cartão de crédito' : undefined, busca: c.tipo === 'cartao' ? 'cartao credito' : '' }));
 
-/** Usa o que já foi lançado para sugerir descrição, categoria e conta. */
-function useSugestoes(texto: string, tipo: Tipo) {
+/** O último lançamento de cada descrição, entre os que já foram abertos. */
+export function useHistorico(): Lancamento[] {
   const cache = useQueryClient(), { espaco } = useSessao();
-  const historico = useMemo(() => {
+  return useMemo(() => {
     const m = new Map<string, Lancamento>();
     const listas = cache.getQueryCache().findAll({ queryKey: ['l', espaco.id, 'periodo'] }).flatMap((q) => (q.state.data as Lancamento[] | undefined) ?? []);
     for (const l of listas) { const k = `${l.tipo}|${l.descricao.toLowerCase()}`, a = m.get(k); if (!a || a.caixa_em < l.caixa_em) m.set(k, l); }
     return [...m.values()];
   }, [cache, espaco.id]);
+}
+/** Usa o que já foi lançado para sugerir descrição, categoria e conta. */
+function useSugestoes(texto: string, tipo: Tipo) {
+  const historico = useHistorico();
   const t = texto.trim().toLowerCase();
   return t.length < 2 ? [] : historico.filter((l) => l.tipo === tipo && l.descricao.toLowerCase().includes(t) && l.descricao.toLowerCase() !== t).slice(0, 4);
 }
 
-type Aberto = { tipo?: Tipo; lancamento?: Lancamento; copia?: boolean; conta_id?: string; aviso?: { id: string; feito: () => void }; aoFechar: () => void };
+type Aberto = { tipo?: Tipo; lancamento?: Lancamento; copia?: boolean; conta_id?: string; destino_id?: string; valor?: number; estorno?: boolean; aviso?: { id: string; feito: () => void }; aoFechar: () => void };
 export function FormLancamento(p: Aberto) {
   const l = p.lancamento;
   if (l && (l.tipo === 'pagamento_fatura' || l.tipo === 'ajuste')) return <Detalhe lancamento={l} aoFechar={p.aoFechar} />;
   return <Formulario {...p} />;
 }
 
-function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id, aviso, aoFechar }: Aberto) {
+function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id, destino_id, valor: valorInicial = 0, estorno: estornoInicial = false, aviso, aoFechar }: Aberto) {
   const { contas, cartoes, porId } = useContas(), cats = useCategorias(), { mes, abrir } = useSessao(), series = useLista('series'), ctx = useContexto(), gravar = useGravar(), s = useServidor();
   const editando = lancamento && !copia ? lancamento : undefined, h = hoje(), padrao = aviso && lancamento ? lancamento.lancado_em : h.slice(0, 7) === mes ? h : `${mes}-01`;
   const [tipo, setTipo] = useState<Tipo>((lancamento?.tipo as Tipo | undefined) ?? tipoInicial);
-  const [valor, setValor] = useState(Math.abs(lancamento?.valor ?? 0)), [descricao, setDescricao] = useState(lancamento?.descricao ?? ''), [categoria, setCategoria] = useState(lancamento?.categoria_id ?? null);
-  const [contaId, setConta] = useState<string | null>(() => lancamento?.conta_id ?? conta_id ?? localStorage.getItem('ultima-conta') ?? contas[0]?.id ?? null), [destinoId, setDestino] = useState<string | null>(null);
+  const [valor, setValor] = useState(Math.abs(lancamento?.valor ?? valorInicial)), [descricao, setDescricao] = useState(lancamento?.descricao ?? ''), [categoria, setCategoria] = useState(lancamento?.categoria_id ?? (estornoInicial ? cats.categorias.find((c) => c.tipo === 'despesa' && !c.arquivada && /^estornos?$/i.test(c.nome))?.id : null) ?? null);
+  const [contaId, setConta] = useState<string | null>(() => lancamento?.conta_id ?? conta_id ?? contas.find((c) => c.principal)?.id ?? localStorage.getItem('ultima-conta') ?? contas[0]?.id ?? null), [destinoId, setDestino] = useState<string | null>(destino_id ?? null);
+  const [estorno, setEstorno] = useState(lancamento ? lancamento.tipo === 'despesa' && lancamento.valor > 0 : estornoInicial), [faturaMes, setFaturaMes] = useState<string | null>(null), devolve = estorno && tipo === 'despesa';
   const [vence, setVence] = useState(editando ? lancamento!.vence_em : padrao), [lancado, setLancado] = useState(editando ? lancamento!.lancado_em : padrao), [pago, setPago] = useState(editando ? !!lancamento!.efetivado_em : padrao <= h), [pagoEm, setPagoEm] = useState(editando?.efetivado_em ?? null);
   const [repete, setRepete] = useState<Repete>('unica'), [frequencia, setFrequencia] = useState<Frequencia>('mensal'), [fim, setFim] = useState(''), [vezes, setVezes] = useState(2), [primeira, setPrimeira] = useState(1), [porParcela, setPorParcela] = useState(false);
   const [obs, setObs] = useState(lancamento?.observacoes ?? ''), [mais, setMais] = useState(!!lancamento?.observacoes), [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), [perguntar, setPerguntar] = useState<'salvar' | 'excluir' | null>(null), [focoDescricao, setFocoDescricao] = useState(false);
 
   const conta = contaId ? porId.get(contaId) : undefined, cartao = conta?.tipo === 'cartao', transferencia = tipo === 'transferencia', sugestoes = useSugestoes(descricao, tipo);
   const serie = series.lista.find((x) => x.id === editando?.serie_id), parcelavel = repete === 'parcelada' && !transferencia;
-  const fatura = cartao && lancado ? (editando && editando.conta_id === contaId && editando.lancado_em === lancado ? { mes: editando.mes_caixa, vence_em: editando.vence_em } : faturaDaCompra(conta, lancado, ctx.faturas)) : null;
+  const fatura = cartao && lancado ? (faturaMes && repete !== 'fixa' ? datasDaFatura(conta, faturaMes, ctx.faturas) : editando && editando.conta_id === contaId && editando.lancado_em === lancado ? { mes: editando.mes_caixa, vence_em: editando.vence_em } : faturaDaCompra(conta, lancado, ctx.faturas)) : null;
   const valores = parcelavel ? (porParcela ? Array<number>(vezes - primeira + 1).fill(valor) : dividir(valor, vezes).slice(primeira - 1)) : [];
   const verbo = tipo === 'receita' ? 'Já recebi' : transferencia ? 'Já transferi' : 'Já paguei';
 
@@ -71,7 +77,7 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
   const invalido = Object.values(erros).some(Boolean), mostrar = (k: keyof typeof erros) => (tentou ? erros[k] : null);
   const rascunho = (): Rascunho => {
     const efetivado_em = pago ? (pagoEm ?? (vence <= h ? vence : h)) : null;
-    return { tipo: tipo as 'despesa', descricao, valor, categoria_id: categoria, lancado_em: cartao || mais ? lancado : (editando ? lancado : vence), vence_em: vence, efetivado_em, observacoes: obs, etiquetas: lancamento?.etiquetas ?? [] };
+    return { tipo: tipo as 'despesa', descricao, valor, categoria_id: categoria, lancado_em: cartao || mais ? lancado : (editando ? lancado : vence), vence_em: vence, efetivado_em, observacoes: obs, etiquetas: lancamento?.etiquetas ?? [], ...(cartao ? { fatura_mes: faturaMes } : {}), ...(devolve ? { estorno: true } : {}) };
   };
 
   async function executar(f: () => Promise<void>, fechar = true) {
@@ -80,7 +86,7 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
     setOcupado(false);
   }
   const novaSerie = (extra: Partial<Serie>): Serie => ({
-    id: novoId(), espaco_id: conta!.espaco_id, compartilhado: conta!.compartilhado, dono_id: conta!.compartilhado ? ctx.pessoaId : conta!.dono_id, tipo: 'fixa', frequencia, lancamento_tipo: tipo, descricao: descricao.trim() || 'Transferência', valor: tipo === 'receita' ? valor : -valor,
+    id: novoId(), espaco_id: conta!.espaco_id, compartilhado: conta!.compartilhado, dono_id: conta!.compartilhado ? ctx.pessoaId : conta!.dono_id, tipo: 'fixa', frequencia, lancamento_tipo: tipo, descricao: descricao.trim() || 'Transferência', valor: tipo === 'receita' || devolve ? valor : -valor,
     conta_id: conta!.id, conta_destino_id: transferencia ? destinoId : null, categoria_id: transferencia ? null : categoria, inicia_em: cartao ? lancado : vence, termina_em: fim || null, parcela_inicial: 1, parcelas: null, gerada_ate: null, ativa: true, ...extra,
   });
   function operacoesDeCriacao(): Operacao[] {
@@ -116,7 +122,8 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
     const novo = montarLancamento(r, conta!, ctx, editando), ops = [atualizar('lancamentos', novo)];
     if (alcance === 'proximos') {
       const e = editarProximos(novo, proximosDaSerie(editando, await s.ligados('serie_id', editando.serie_id!), cartao), serie, conta!, ctx);
-      ops.push(...e.linhas.map((l) => atualizar('lancamentos', l)), ...(e.serie ? [atualizar('series', e.serie)] : []));
+      const passo = cartao ? mesesEntre(editando.mes_caixa, novo.mes_caixa) : 0, linhas = passo ? mudarDeFatura(e.linhas, conta!, ctx.faturas ?? [], passo) : e.linhas;
+      ops.push(...linhas.map((l) => atualizar('lancamentos', l)), ...(e.serie ? [atualizar('series', e.serie)] : []));
     }
     await gravar(ops, alcance === 'proximos' ? `${ops.length - (serie ? 1 : 0)} lançamentos alterados` : 'Alteração salva');
   }
@@ -134,22 +141,22 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
     if (editando?.serie_id && !transferencia) { setPerguntar('salvar'); return; }
     void executar(async () => {
       await salvar();
-      if (outro) { setValor(0); setDescricao(''); setCategoria(null); setObs(''); setTentou(false); setRepete('unica'); (document.querySelector('[data-foco]') as HTMLElement | null)?.focus(); }
+      if (outro) { setValor(0); setDescricao(''); setCategoria(null); setObs(''); setTentou(false); setRepete('unica'); setEstorno(false); setFaturaMes(null); (document.querySelector('[data-foco]') as HTMLElement | null)?.focus(); }
     }, !outro);
   };
   const usar = (l: Lancamento) => { setDescricao(l.descricao); setCategoria(l.categoria_id); if (porId.get(l.conta_id) && !porId.get(l.conta_id)!.arquivada) setConta(l.conta_id); if (!valor) setValor(Math.abs(l.valor)); setFocoDescricao(false); };
 
   if (perguntar) return <Alcances acao={perguntar} parcelada={!!editando!.parcelas} ocupado={ocupado} aoFechar={() => setPerguntar(null)} aoEscolher={(a) => executar(() => (perguntar === 'salvar' ? salvar(a) : apagar(a)))} />;
-  const titulo = editando ? `Editar ${TITULOS[tipo]}${editando.parcelas ? ` ${editando.parcela}/${editando.parcelas}` : ''}` : `Nova ${TITULOS[tipo]}`;
+  const titulo = devolve ? (editando ? 'Editar estorno' : 'Novo estorno') : editando ? `Editar ${TITULOS[tipo]}${editando.parcela && editando.parcelas ? ` ${editando.parcela}/${editando.parcelas}` : ''}` : `Nova ${TITULOS[tipo]}`;
   return (
     <Janela titulo={titulo} aoFechar={aoFechar} aoEnviar={() => enviar()}
-      cabecalho={!editando?.grupo_id && <Abas className="shrink-0 px-3 md:px-4" valor={tipo} mudar={(t) => { setTipo(t); setCategoria(null); if (t === 'transferencia' && cartao) setConta(contas[0]?.id ?? null); }} itens={[{ id: 'despesa', nome: 'Despesa', cor: 'despesa' }, { id: 'receita', nome: 'Receita', cor: 'receita' }, ...(editando ? [] : [{ id: 'transferencia' as const, nome: 'Transferência' }])]} />}
+      cabecalho={!editando?.grupo_id && !devolve && <Abas className="shrink-0 px-3 md:px-4" valor={tipo} mudar={(t) => { setTipo(t); setCategoria(null); if (t === 'transferencia' && cartao) setConta(contas[0]?.id ?? null); }} itens={[{ id: 'despesa', nome: 'Despesa', cor: 'despesa' }, { id: 'receita', nome: 'Receita', cor: 'receita' }, ...(editando ? [] : [{ id: 'transferencia' as const, nome: 'Transferência' }])]} />}
       rodape={<>
         {editando && <><BotaoIcone nome="delete" rotulo="Excluir" className="text-vermelho" onClick={() => (editando.serie_id ? setPerguntar('excluir') : executar(() => apagar()))} /><MenuMais itens={[{ nome: 'Duplicar', icone: 'content_copy', acao: () => abrir({ janela: 'lancamento', lancamento: editando, copia: true }) }]} /><span className="flex-1" /></>}
         {!editando && !aviso && <Botao variante="texto" onClick={() => enviar(true)} disabled={ocupado} className="max-sm:px-3">Salvar e lançar outra</Botao>}
         <Botao type="submit" ocupado={ocupado}>Salvar</Botao>
       </>}>
-      <Dinheiro rotulo={parcelavel && porParcela ? 'Valor de cada parcela' : parcelavel ? 'Valor total' : 'Valor'} valor={valor} mudar={setValor} erro={mostrar('valor')} grande foco={!editando} tinta={{ despesa: 'text-vermelho', receita: 'text-verde', transferencia: 'text-azul-forte' }[tipo]} />
+      <Dinheiro rotulo={parcelavel && porParcela ? 'Valor de cada parcela' : parcelavel ? 'Valor total' : 'Valor'} valor={valor} mudar={setValor} erro={mostrar('valor')} grande foco={!editando} tinta={devolve ? 'text-verde' : { despesa: 'text-vermelho', receita: 'text-verde', transferencia: 'text-azul-forte' }[tipo]} dica={devolve && 'Devolução de uma compra: abate o total das despesas e da fatura.'} />
       <div className="flex flex-col gap-2">
         <Texto rotulo={transferencia ? 'Descrição (opcional)' : 'Descrição'} value={descricao} maxLength={200} autoComplete="off" enterKeyHint="next" onChange={(e) => setDescricao(e.target.value)} onFocus={() => setFocoDescricao(true)} onBlur={() => setTimeout(() => setFocoDescricao(false), 150)} erro={mostrar('descricao')} placeholder={{ despesa: 'Ex.: mercado', receita: 'Ex.: salário', transferencia: 'Transferência' }[tipo]} />
         {focoDescricao && sugestoes.length > 0 && <div className="flex flex-wrap gap-1.5" aria-label="Sugestões">{sugestoes.map((l) => <button key={l.id} type="button" onPointerDown={(e) => e.preventDefault()} onClick={() => usar(l)} className="flex min-h-9 max-w-full items-center gap-1.5 rounded-full border border-linha px-3 text-sm hover:bg-manso"><Icone nome="history" className="size-4 text-fraco" /><span className="truncate">{l.descricao}</span><span className="text-fraco">{cats.visual(l.categoria_id).nome}</span></button>)}</div>}
@@ -163,12 +170,15 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
           <Escolha rotulo={tipo === 'receita' ? 'Entra em' : 'Conta ou cartão'} valor={contaId} mudar={setConta} opcoes={opcoesDeConta(tipo === 'receita' ? contas : [...contas, ...cartoes])} erro={mostrar('conta')} />
         </>}
       </div>
-      {cartao ? <Data rotulo="Data da compra" valor={lancado} mudar={setLancado} atalhos erro={mostrar('data')} dica={fatura && <span className="flex items-center gap-1.5"><Icone nome="credit_card" className="size-4.5" />Entra na fatura de {nomeDoMes(fatura.mes, false).toLowerCase()}, que vence em {diaCurto(fatura.vence_em)}.</span>} />
+      {cartao ? <>
+          <Data rotulo={devolve ? 'Data do estorno' : 'Data da compra'} valor={lancado} mudar={setLancado} atalhos erro={mostrar('data')} />
+          {fatura && repete === 'fixa' ? <p className="text-[13.5px] text-fraco">A data de cada compra decide a fatura. A primeira entra na de {nomeDoMes(fatura.mes, false).toLowerCase()}.</p> : fatura && <Campo rotulo="Entra na fatura de" dica={<>Vence em {diaCurto(fatura.vence_em)}.{faturaMes && <> Escolhida por você. <button type="button" onClick={() => setFaturaMes(null)} className="min-h-8 font-semibold text-azul-forte underline">Voltar à automática</button></>}</>}>{() => <Setas rotulo="Fatura" voltar={() => setFaturaMes(somarMeses(fatura.mes, -1))} avancar={() => setFaturaMes(somarMeses(fatura.mes, 1))}>{nomeDoMes(fatura.mes)}</Setas>}</Campo>}
+        </>
         : <>
           <Data rotulo={pago ? 'Data' : 'Vencimento'} valor={vence} mudar={(d) => { setVence(d); if (!editando) { setLancado(d); setPago(d <= h && d !== ''); } }} atalhos erro={mostrar('data')} />
           <Chave rotulo={verbo} dica={pago ? undefined : 'Fica nos próximos vencimentos até você confirmar.'} ligado={pago} mudar={(v) => { setPago(v); setPagoEm(null); }} />
         </>}
-      {!editando && (
+      {!editando && !devolve && (
         <Campo rotulo="Repetição">{() => <div className="flex flex-col gap-3">
           <Fichas rotulo="Repetição" valor={transferencia && repete === 'parcelada' ? 'unica' : repete} mudar={setRepete} itens={[{ id: 'unica', nome: 'Uma vez' }, { id: 'fixa', nome: 'Fixa' }, ...(transferencia ? [] : [{ id: 'parcelada' as const, nome: 'Parcelada' }])]} />
           {repete === 'fixa' && <div className="grid gap-4 sm:grid-cols-2">
@@ -184,24 +194,12 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
       )}
       {mais ? <div className="flex flex-col gap-4">
         {!cartao && <div className="grid gap-4 sm:grid-cols-2"><Data rotulo="Data do lançamento" valor={lancado} mudar={setLancado} />{pago && <Data rotulo={tipo === 'receita' ? 'Recebido em' : 'Pago em'} valor={pagoEm ?? (vence <= h ? vence : h)} mudar={setPagoEm} />}</div>}
+        {tipo === 'despesa' && !editando?.parcelas && repete === 'unica' && <Chave rotulo="É um estorno" dica="O dinheiro de uma compra voltou. O valor abate as despesas." ligado={estorno} mudar={setEstorno} />}
         <Area rotulo="Observações" value={obs} maxLength={2000} onChange={(e) => setObs(e.target.value)} />
       </div> : <Botao variante="texto" className="self-start" icone="keyboard_arrow_down" onClick={() => setMais(true)}>Mais detalhes</Botao>}
       {conta && <p className="flex items-center gap-1.5 text-[13.5px] text-fraco"><Icone nome={conta.compartilhado ? 'group' : 'lock'} className="size-4.5" />{conta.compartilhado ? 'Todos do espaço veem este lançamento.' : 'Só você vê este lançamento.'}</p>}
       <Erro erro={erro} />
     </Janela>
-  );
-}
-
-function Contador({ rotulo, valor, min, max, mudar }: { rotulo: string; valor: number; min: number; max: number; mudar: (v: number) => void }) {
-  const certo = (v: number) => mudar(Math.min(max, Math.max(min, v || min)));
-  return (
-    <Campo rotulo={rotulo}>{(id) => (
-      <span className="flex items-center rounded-2xl border border-linha bg-manso focus-within:border-azul">
-        <button type="button" aria-label={`Diminuir ${rotulo.toLowerCase()}`} disabled={valor <= min} onClick={() => certo(valor - 1)} className="toque grid size-11 place-items-center rounded-2xl disabled:opacity-35"><Icone nome="remove" /></button>
-        <input id={id} inputMode="numeric" value={valor} onChange={(e) => certo(Number(e.target.value.replace(/\D/g, '')))} className="num w-0 min-w-0 flex-1 bg-transparent text-center text-base font-semibold outline-none" />
-        <button type="button" aria-label={`Aumentar ${rotulo.toLowerCase()}`} disabled={valor >= max} onClick={() => certo(valor + 1)} className="toque grid size-11 place-items-center rounded-2xl disabled:opacity-35"><Icone nome="add" /></button>
-      </span>
-    )}</Campo>
   );
 }
 

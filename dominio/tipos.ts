@@ -16,10 +16,11 @@ export type Visibilidade = { espaco_id: string; dono_id: string; compartilhado: 
 
 export type Conta = Visibilidade & {
   id: string; nome: string; tipo: TipoConta; saldo_inicial: number; no_total: boolean; arquivada: boolean;
-  cor: string | null; icone: string | null; ordem: number;
+  cor: string | null; icone: string | null; ordem: number; /** Já vem escolhida em um lançamento novo. */ principal: boolean;
   // Só no cartão:
   limite: number | null; dia_vencimento: number | null; fechamento_regra: 'dias_antes' | 'dia_fixo' | null; fechamento_valor: number | null;
-  conta_pagamento_id: string | null; final_cartao: string | null;
+  conta_pagamento_id: string | null; final_cartao: string | null; bandeira: string | null;
+  /** Vencimento em dia sem banco passa para o próximo dia útil. */ vencimento_util: boolean;
 };
 export type Categoria = {
   id: string; espaco_id: string; nome: string; tipo: 'receita' | 'despesa'; pai_id: string | null; cor: string | null; icone: string | null; arquivada: boolean;

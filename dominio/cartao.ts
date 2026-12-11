@@ -1,3 +1,4 @@
+import { diaUtil } from './feriados.ts';
 import { diaNoMes, somarDias, somarMeses } from './mes.ts';
 import type { Conta, Fatura, Lancamento } from './tipos.ts';
 
@@ -7,10 +8,11 @@ export type DatasFatura = { mes: string; fecha_em: string; vence_em: string };
 export function datasDaFatura(c: Conta, mes: string, confirmadas: Fatura[] = []): DatasFatura {
   const certa = confirmadas.find((f) => f.conta_id === c.id && f.mes === mes);
   if (certa) return { mes, fecha_em: certa.fecha_em, vence_em: certa.vence_em };
-  const vence_em = diaNoMes(mes, c.dia_vencimento ?? 10), valor = c.fechamento_valor ?? 7;
-  if (c.fechamento_regra !== 'dia_fixo') return { mes, fecha_em: somarDias(vence_em, -valor), vence_em };
+  // O fechamento conta do dia combinado, e não do dia útil para onde o vencimento passou.
+  const dia = diaNoMes(mes, c.dia_vencimento ?? 10), util = c.vencimento_util ? diaUtil(dia) : dia, vence_em = util.startsWith(mes) ? util : dia, valor = c.fechamento_valor ?? 7;
+  if (c.fechamento_regra !== 'dia_fixo') return { mes, fecha_em: somarDias(dia, -valor), vence_em };
   const noMes = diaNoMes(mes, valor);
-  return { mes, fecha_em: noMes < vence_em ? noMes : diaNoMes(somarMeses(mes, -1), valor), vence_em };
+  return { mes, fecha_em: noMes < dia ? noMes : diaNoMes(somarMeses(mes, -1), valor), vence_em };
 }
 
 /** Compra feita no dia do fechamento já cai na fatura seguinte. */
@@ -25,12 +27,12 @@ export type ResumoFatura = DatasFatura & { total: number; pago: number; falta: n
 
 export function resumoDaFatura(c: Conta, mes: string, lancamentos: Lancamento[], hojeIso: string, confirmadas: Fatura[] = []): ResumoFatura {
   const datas = datasDaFatura(c, mes, confirmadas);
-  let total = 0, pago = 0;
+  let total = 0, pago = 0, compras = 0;
   for (const l of lancamentos) {
     if (l.conta_id !== c.id || l.mes_caixa !== mes) continue;
-    if (l.tipo === 'pagamento_fatura') pago += l.valor; else total -= l.valor;
+    if (l.tipo === 'pagamento_fatura') pago += l.valor; else { total -= l.valor; if (l.valor < 0) compras++; }
   }
   const falta = total - pago;
-  const situacao = total <= 0 && pago <= 0 ? 'vazia' : falta <= 0 ? 'paga' : hojeIso > datas.vence_em ? 'atrasada' : hojeIso >= datas.fecha_em ? 'fechada' : 'aberta';
+  const situacao = !compras && pago <= 0 ? 'vazia' : falta <= 0 ? 'paga' : hojeIso > datas.vence_em ? 'atrasada' : hojeIso >= datas.fecha_em ? 'fechada' : 'aberta';
   return { ...datas, total, pago, falta, situacao };
 }

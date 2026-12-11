@@ -1,5 +1,5 @@
 // Regras puras de dinheiro, data e lançamento. O app, a IA e a importação usam as mesmas.
-import { faturaDaCompra, type DatasFatura } from './cartao.ts';
+import { datasDaFatura, faturaDaCompra, type DatasFatura } from './cartao.ts';
 import { diaNoMes, somarMeses } from './mes.ts';
 import type { Conta, Fatura, Lancamento, Visibilidade } from './tipos.ts';
 
@@ -41,6 +41,8 @@ export type Rascunho = {
   efetivado_em: string | null;
   observacoes?: string | null;
   etiquetas?: string[];
+  /** Devolução de uma despesa: entra positiva e abate o total. */ estorno?: boolean;
+  /** Só no cartão: a fatura escolhida à mão. Vazio: a data da compra decide. */ fatura_mes?: string | null;
 };
 export type Contexto = { pessoaId: string; novoId: () => string; faturas?: Fatura[]; origem?: Lancamento['origem'] };
 
@@ -62,20 +64,21 @@ export function novoLancamento(c: Conta, ctx: Contexto, x: Partial<Lancamento> &
   };
 }
 
+const faturaDe = (c: Conta, r: Pick<Rascunho, 'lancado_em' | 'fatura_mes'>, faturas?: Fatura[]) => (r.fatura_mes ? datasDaFatura(c, r.fatura_mes, faturas) : faturaDaCompra(c, r.lancado_em, faturas));
 /** Datas de uma compra: no cartão, a fatura decide o vencimento e a compra já nasce efetivada. */
-export function datasDaCompra(c: Conta, r: Pick<Rascunho, 'lancado_em' | 'vence_em' | 'efetivado_em'>, faturas?: Fatura[]) {
+export function datasDaCompra(c: Conta, r: Pick<Rascunho, 'lancado_em' | 'vence_em' | 'efetivado_em' | 'fatura_mes'>, faturas?: Fatura[]) {
   if (c.tipo !== 'cartao') return { lancado_em: r.lancado_em, vence_em: r.vence_em, efetivado_em: r.efetivado_em };
-  return { lancado_em: r.lancado_em, vence_em: faturaDaCompra(c, r.lancado_em, faturas).vence_em, efetivado_em: r.lancado_em };
+  return { lancado_em: r.lancado_em, vence_em: faturaDe(c, r, faturas).vence_em, efetivado_em: r.lancado_em };
 }
 
 /** Transforma o que a pessoa preencheu no lançamento completo, com sinal, datas e visibilidade certos. */
 export function montarLancamento(r: Rascunho, c: Conta, ctx: Contexto, anterior?: Lancamento): Lancamento {
   exigir(Number.isSafeInteger(r.valor) && r.valor > 0, 'Informe um valor maior que zero.');
   // Editar sem mexer no dia da compra mantém a fatura em que ela já está (a parcela 3 não volta para a fatura 1).
-  const mesmaFatura = anterior && c.tipo === 'cartao' && anterior.conta_id === c.id && anterior.lancado_em === r.lancado_em;
+  const mesmaFatura = anterior && !r.fatura_mes && c.tipo === 'cartao' && anterior.conta_id === c.id && anterior.lancado_em === r.lancado_em;
   const datas = mesmaFatura ? { lancado_em: r.lancado_em, vence_em: anterior.vence_em, efetivado_em: r.lancado_em } : datasDaCompra(c, r, ctx.faturas);
-  const { lancado_em: _l, vence_em: _v, efetivado_em: _e, valor, ...resto } = r;
-  const novo = novoLancamento(c, ctx, { ...resto, ...datas, valor: r.tipo === 'despesa' ? -valor : valor });
+  const { lancado_em: _l, vence_em: _v, efetivado_em: _e, fatura_mes: _f, estorno, valor, ...resto } = r;
+  const novo = novoLancamento(c, ctx, { ...resto, ...datas, valor: r.tipo === 'despesa' && !estorno ? -valor : valor });
   if (!anterior) return novo;
   return { ...anterior, ...novo, ...pegar(anterior, 'id', 'criado_por', 'grupo_id', 'grupo_tipo', 'serie_id', 'parcela', 'parcelas', 'origem', 'origem_chave', 'importacao_id'), dono_id: c.compartilhado ? anterior.dono_id : c.dono_id };
 }
@@ -93,10 +96,10 @@ export const MAX_PARCELAS = 98; // a série e as parcelas cabem em uma gravaçã
 export function montarParcelas(r: Rascunho, valores: number[], primeira: number, c: Conta, ctx: Contexto, serieId: string): Lancamento[] {
   const parcelas = primeira + valores.length - 1;
   exigir(valores.length >= 1 && valores.length <= MAX_PARCELAS, `Use de 1 a ${MAX_PARCELAS} parcelas.`);
-  const cartao = c.tipo === 'cartao', fatura = cartao ? faturaDaCompra(c, r.lancado_em, ctx.faturas) : null;
+  const cartao = c.tipo === 'cartao', fatura = cartao ? faturaDe(c, r, ctx.faturas) : null;
   return valores.map((valor, i) => {
     exigir(valor > 0, 'O valor é pequeno demais para essa quantidade de parcelas.');
-    const vence_em = fatura ? diaNoMesDaFatura(c, fatura, i) : diaNoMes(somarMeses(r.vence_em.slice(0, 7), i), Number(r.vence_em.slice(8)));
+    const vence_em = fatura ? datasDaFatura(c, somarMeses(fatura.mes, i), ctx.faturas).vence_em : diaNoMes(somarMeses(r.vence_em.slice(0, 7), i), Number(r.vence_em.slice(8)));
     return novoLancamento(c, ctx, {
       tipo: r.tipo, descricao: r.descricao, valor: r.tipo === 'despesa' ? -valor : valor, categoria_id: r.categoria_id, observacoes: r.observacoes ?? null, etiquetas: r.etiquetas ?? [],
       lancado_em: r.lancado_em, vence_em, efetivado_em: cartao ? r.lancado_em : i === 0 ? r.efetivado_em : null,
@@ -104,7 +107,6 @@ export function montarParcelas(r: Rascunho, valores: number[], primeira: number,
     });
   });
 }
-const diaNoMesDaFatura = (c: Conta, f: DatasFatura, i: number) => (i === 0 ? f.vence_em : diaNoMes(somarMeses(f.mes, i), c.dia_vencimento ?? 10));
 
 export type RascunhoTransferencia = { descricao: string; valor: number; lancado_em: string; vence_em: string; efetivado_em: string | null; observacoes?: string | null };
 
@@ -114,7 +116,7 @@ export function montarTransferencia(r: RascunhoTransferencia, de: Conta, para: C
   exigir(de.tipo !== 'cartao' && para.tipo !== 'cartao', 'Para pagar o cartão, use "Pagar fatura".');
   exigir(Number.isSafeInteger(r.valor) && r.valor > 0, 'Informe um valor maior que zero.');
   const grupo = { tipo: 'transferencia' as const, grupo_id: extra.grupo_id ?? ctx.novoId(), grupo_tipo: 'transferencia' as const };
-  const base = { ...extra, ...r, descricao: r.descricao.trim() || 'Transferência', observacoes: r.observacoes ?? null, ...grupo };
+  const base = { ...extra, lancado_em: r.lancado_em, vence_em: r.vence_em, efetivado_em: r.efetivado_em, descricao: r.descricao.trim() || 'Transferência', observacoes: r.observacoes ?? null, ...grupo };
   return [novoLancamento(de, ctx, { ...base, valor: -r.valor }), novoLancamento(para, ctx, { ...base, valor: r.valor })];
 }
 

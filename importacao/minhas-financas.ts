@@ -30,7 +30,7 @@ export type Importado = {
   divisao?: Importado[]; // compra repartida em várias categorias
 };
 
-export function lerCsv(texto: string): string[][] {
+export function lerCsv(texto: string, separador = ','): string[][] {
   const linhas: string[][] = [];
   let linha: string[] = [], campo = '', aspas = false;
   for (let i = 0; i < texto.length; i++) {
@@ -40,7 +40,7 @@ export function lerCsv(texto: string): string[][] {
       else if (texto[i + 1] === '"') { campo += '"'; i++; }
       else aspas = false;
     } else if (c === '"') aspas = true;
-    else if (c === ',') { linha.push(campo); campo = ''; }
+    else if (c === separador) { linha.push(campo); campo = ''; }
     else if (c === '\n') { linha.push(campo); linhas.push(linha); linha = []; campo = ''; }
     else if (c !== '\r') campo += c;
   }

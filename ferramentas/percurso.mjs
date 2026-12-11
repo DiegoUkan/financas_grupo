@@ -93,6 +93,39 @@ for (const tamanho of process.argv[2] ? [process.argv[2]] : ['pc', 'celular']) {
     await ir('/cartoes'); await botao('Registrar pagamento').click(); await janela().getByRole('button', { name: 'Registrar pagamento' }).click(); await p.waitForTimeout(700);
     assert.equal((await dados()).lancamentos.filter((l) => l.tipo === 'pagamento_fatura').length, antes + 2);
   });
+  await passo('menu do cartão: estorna, reajusta, move, parcela, e mostra histórico, evolução e categorias', async () => {
+    const abrirMenu = async (item) => { await ir('/cartoes'); await p.getByRole('button', { name: 'Opções de Itaú Platinum' }).click(); await p.getByRole('menuitem', { name: item, exact: true }).click(); await janela().waitFor(); await p.waitForTimeout(400); };
+    const doCartao = async () => (await dados()).lancamentos.filter((l) => l.conta_id === 'cartao-itau'), id = (await achar('contas', (c) => c.nome === 'Itaú Platinum')).id, mes = await p.evaluate(() => new Date().toLocaleDateString('sv').slice(0, 7));
+    const fatura = async (m = mes) => (await dados()).lancamentos.filter((l) => l.conta_id === id && l.mes_caixa === m && l.tipo !== 'pagamento_fatura').reduce((s, l) => s - l.valor, 0), fechar = () => p.getByRole('dialog').waitFor({ state: 'detached' });
+    await abrirMenu('Estornar'); await campo('Valor').pressSequentially('1500'); await campo('Descrição').fill('Teste estorno'); await salvar();
+    const e = await achar('lancamentos', (l) => l.descricao === 'Teste estorno'); assert.deepEqual([e.valor, e.tipo, e.conta_id], [1500, 'despesa', id]);
+    await abrirMenu('Reajustar fatura'); const v = campo('Qual o valor real da fatura?'); await v.press('Control+a'); await v.pressSequentially('123456'); await janela().getByRole('button', { name: 'Reajustar', exact: true }).click(); await fechar(); await p.waitForTimeout(400); assert.equal(await fatura(), 123456);
+    await abrirMenu('Mover para o próximo vencimento'); const caixa = janela().getByRole('checkbox').nth(1), n = await janela().getByRole('checkbox').count(), antes = await fatura(); await caixa.check(); await botao(/^Mover para/, janela()).click(); await fechar(); await p.waitForTimeout(400);
+    assert.notEqual(await fatura(), antes); await abrirMenu('Mover para o próximo vencimento'); assert.equal(await janela().getByRole('checkbox').count(), n - 1); await foto('mover-fatura'); await p.keyboard.press('Escape'); await fechar();
+    const total = await fatura(), jaPago = (await dados()).lancamentos.filter((l) => l.conta_id === id && l.mes_caixa === mes && l.tipo === 'pagamento_fatura').reduce((s, l) => s + l.valor, 0);
+    if (total > jaPago) { await abrirMenu('Parcelar fatura'); await botao('Aumentar parcelas', janela()).click(); await foto('parcelar-fatura'); await janela().getByRole('button', { name: 'Parcelar', exact: true }).click(); await fechar(); await p.waitForTimeout(400); assert.equal(await fatura(), jaPago); assert.equal((await dados()).lancamentos.filter((l) => /parcelada$/.test(l.descricao) && l.parcela).length, 3); }
+    await abrirMenu('Histórico de faturas'); await foto('historico'); assert.ok(await janela().getByRole('button', { name: /^Opções da fatura/ }).count() > 2); await janela().getByRole('radio', { name: 'Evolução' }).click(); await janela().getByText('Média por fatura').waitFor(); await p.keyboard.press('Escape'); await fechar();
+    await abrirMenu('Gráfico por categorias'); await janela().getByRole('button', { name: 'Anterior' }).click(); await janela().getByText(/%$/).first().waitFor(); await p.keyboard.press('Escape'); await fechar();
+    assert.ok((await doCartao()).every((l) => l.mes_caixa === l.vence_em.slice(0, 7)));
+  });
+  await passo('troca o dia do cartão: só as faturas abertas andam', async () => {
+    const d0 = await dados(), c0 = d0.contas.find((c) => c.nome === 'Itaú Platinum'), hoje = await p.evaluate(() => new Date().toLocaleDateString('sv')), passadas = (d) => d.lancamentos.filter((l) => l.conta_id === c0.id && l.mes_caixa < hoje.slice(0, 7)).map((l) => l.id + l.vence_em).sort().join();
+    await ir('/cartoes'); await p.getByRole('button', { name: 'Opções de Itaú Platinum' }).click(); await p.getByRole('menuitem', { name: 'Editar cartão' }).click(); await campo('Vence no dia').fill('25'); await janela().getByText('A mudança vale daqui para a frente').waitFor(); await salvar();
+    const d = await dados(), longe = d.lancamentos.filter((l) => l.conta_id === c0.id && l.mes_caixa > hoje.slice(0, 7).replace(/..$/, (m) => String(Number(m) + 1).padStart(2, '0')));
+    assert.equal(passadas(d), passadas(d0)); assert.ok(d.faturas.filter((f) => f.conta_id === c0.id).length > 2); assert.ok(longe.every((l) => Number(l.vence_em.slice(8)) >= 25));
+  });
+  await passo('menu da conta: detalhes, reajuste, conciliação com arquivo e troca de logo', async () => {
+    const abrirMenu = async (item) => { await ir('/contas'); await p.getByRole('button', { name: 'Opções de Nubank' }).click(); await p.getByRole('menuitem', { name: item, exact: true }).click(); await janela().waitFor(); await p.waitForTimeout(400); };
+    await abrirMenu('Detalhes'); await janela().getByText('Resultado do mês').waitFor(); await p.keyboard.press('Escape');
+    await abrirMenu('Reajustar saldo'); const v = campo('Saldo que aparece no banco agora'); await v.press('Control+a'); await v.pressSequentially('777700'); await janela().getByRole('button', { name: 'Ajustar', exact: true }).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); await p.waitForTimeout(400);
+    assert.ok(await achar('lancamentos', (l) => l.tipo === 'ajuste' && l.conta_id === 'nubank')); assert.match(await p.locator('main li').filter({ has: p.getByRole('heading', { name: 'Nubank', exact: true }) }).innerText(), /7\.777,00/);
+    const d = await dados(), hoje = await p.evaluate(() => new Date().toLocaleDateString('sv')), l = d.lancamentos.find((x) => x.conta_id === 'nubank' && x.efetivado_em?.startsWith(hoje.slice(0, 7)) && x.tipo !== 'ajuste');
+    await abrirMenu('Realizar conciliação'); const csv = ['Data,Valor,Identificador,Descrição', [l.efetivado_em.split('-').reverse().join('/'), (l.valor / 100).toFixed(2), 'a', l.descricao].join(), [hoje.split('-').reverse().join('/'), '-12.34', 'b', 'Tarifa do banco'].join()].join('\n');
+    await janela().locator('input[type=file]').setInputFiles({ name: 'extrato.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) }); await janela().getByText(/^1 bate\. 1 só no banco/).waitFor(); await foto('conciliacao');
+    await botao(/^Lançar Tarifa do banco/, janela()).click(); await p.waitForTimeout(700); const nova = await achar('lancamentos', (x) => x.descricao === 'Tarifa do banco'); assert.deepEqual([nova.valor, nova.tipo, nova.conta_id], [-1234, 'despesa', 'nubank']); await p.keyboard.press('Escape');
+    await abrirMenu('Editar conta'); await botao('Trocar logo, ícone ou cor', janela()).click(); await janela().getByRole('radio', { name: 'Inter', exact: true }).click(); await salvar(); assert.equal((await achar('contas', (c) => c.id === 'nubank')).icone, 'banco:inter');
+    await abrirMenu('Editar conta'); await botao('Trocar logo, ícone ou cor', janela()).click(); await botao('Voltar ao automático', janela()).click(); await salvar(); assert.equal((await achar('contas', (c) => c.id === 'nubank')).icone, null);
+  });
   await passo('assistente lança, pede confirmação e desfaz', async () => {
     await ir('/assistente'); const c = p.getByLabel('Mensagem para o assistente');
     await c.fill('gastei 33,33 no mercado hoje'); await p.keyboard.press('Enter'); await botao('Desfazer').waitFor();

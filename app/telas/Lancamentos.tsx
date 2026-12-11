@@ -10,6 +10,7 @@ import { nomeDaConta, useAlternarPago, useCategorias, useContas, useDoMes, usePe
 import { useSessao } from '../dados/contexto.tsx';
 import { Icone, type NomeIcone } from '../ui/Icone.tsx';
 import { Botao, cx, Erro, Menu, MenuMais, Ossos, Selo, Valor, Vazio, type ItemMenu } from '../ui/pecas.tsx';
+import { useMenus } from './menus.tsx';
 
 export const aparencia = (l: Lancamento, cats: ReturnType<typeof useCategorias>) =>
   l.tipo === 'transferencia' ? { nome: 'Transferência', mae: null, cor: '#1e88e5', icone: 'payments' } : l.tipo === 'pagamento_fatura' ? { nome: 'Pagamento de fatura', mae: null, cor: '#546e7a', icone: 'local_atm' } : l.tipo === 'ajuste' ? { nome: 'Ajuste de saldo', mae: null, cor: '#546e7a', icone: 'build' } : cats.visual(l.categoria_id);
@@ -25,7 +26,7 @@ export function Linha({ l, cats, conta, neutra, mostrarDia }: { l: Lancamento; c
       <button type="button" onClick={editar} className="grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-2xl py-2 pr-2 pl-3 text-left transition-colors hover:bg-manso md:min-h-13 md:grid-cols-[auto_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_8.5rem]">
         <Selo nome={v.nome} cor={v.cor} icone={v.icone} />
         <span className="min-w-0">
-          <span className="flex items-center gap-1.5"><span className="line-clamp-2 md:line-clamp-1">{l.descricao}</span>{l.parcelas && <span className="num shrink-0 text-[13px] text-fraco">{l.parcela}/{l.parcelas}</span>}{recorrenciaDe(l) === 'fixa' && <Icone nome="repeat" className="size-4 text-fraco" />}{!l.compartilhado && <Icone nome="lock" className="size-4 text-fraco" />}</span>
+          <span className="flex items-center gap-1.5"><span className="line-clamp-2 md:line-clamp-1">{l.descricao}</span>{l.parcela && l.parcelas && <span className="num shrink-0 text-[13px] text-fraco">{l.parcela}/{l.parcelas}</span>}{recorrenciaDe(l) === 'fixa' && <Icone nome="repeat" className="size-4 text-fraco" />}{!l.compartilhado && <Icone nome="lock" className="size-4 text-fraco" />}</span>
           {atrasado && <span className="block text-[13px] text-vermelho">Venceu {diaCurto(l.vence_em)}</span>}
           <span className="block truncate text-[13px] text-fraco md:hidden">{mostrarDia && `${diaCurto(l.vence_em)}, `}{detalhe}</span>
           {cartao && <span className="text-[13px] text-fraco max-md:hidden">Compra em {diaCurto(l.lancado_em)}</span>}
@@ -48,7 +49,7 @@ function Fatura({ ls, cartao, cats }: { ls: Lancamento[]; cartao: Conta; cats: R
   return (
     <li className="border-b border-linha/70 last:border-0">
       <button type="button" aria-expanded={aberta} aria-controls={id} onClick={() => abrir(!aberta)} className="flex min-h-16 w-full items-center gap-3 rounded-2xl pr-2 pl-3 text-left hover:bg-manso md:min-h-13 md:pr-[8.75rem]">
-        <Selo nome={cartao.nome} cor={cartao.cor} icone={cartao.icone} quadrado />
+        <Selo nome={cartao.nome} cor={cartao.cor} icone={cartao.icone} bandeira={cartao.bandeira} quadrado />
         <span className="min-w-0 flex-1"><span className="flex items-center gap-1"><span className="truncate">Fatura {cartao.nome}</span><Icone nome="keyboard_arrow_down" className={cx('size-5 shrink-0 text-fraco transition-transform', aberta && 'rotate-180')} /></span><span className="block text-[13px] text-fraco">{ls.length === 1 ? '1 compra' : `${ls.length} compras`}</span></span>
         <Valor v={ls.reduce((t, l) => t + l.valor, 0)} tinta="auto" className="font-medium" />
       </button>
@@ -65,7 +66,7 @@ export function Lancamentos() {
   const mudar = (k: keyof typeof f, v: string | null) => setP((a) => { const n = new URLSearchParams(a); if (v) n.set(k, v); else n.delete(k); return n; }, { replace: true });
   const fonte = f.situacao === 'pendentes' ? pendentes : doMes;
 
-  const aberta = f.conta ? porId.get(f.conta) : undefined, noTotal = useMemo(() => new Set([...contas, ...cartoes].filter((c) => c.no_total).map((c) => c.id)), [contas, cartoes]);
+  const menu = useMenus(), aberta = f.conta ? porId.get(f.conta) : undefined, noTotal = useMemo(() => new Set([...contas, ...cartoes].filter((c) => c.no_total).map((c) => c.id)), [contas, cartoes]);
   const { grupos, pares, entrou, saiu, quantos } = useMemo(() => {
     const ls = fonte.data ?? [], pares = transferencias(ls);
     const mostra = ls.filter((l) => {
@@ -120,12 +121,12 @@ export function Lancamentos() {
   const doTopo = (nome: string, v: number) => <div className="shrink-0 text-right"><dt className="text-[12.5px] text-fraco">{nome}</dt><dd><Valor v={v} tinta={v < 0 ? 'saida' : 'neutra'} className="font-medium" /></dd></div>;
   const resumo = aberta && saldo ? (
     <div className="rounded-cartao bg-papel text-texto md:flex md:items-center md:gap-6">
-      <div className="flex items-center gap-2.5 border-b border-linha/70 px-4 py-2.5 md:border-0 md:p-0"><Selo nome={aberta.nome} cor={aberta.cor} icone={aberta.icone} className="size-8" /><h2 className="min-w-0 flex-1 truncate md:max-w-44 md:font-medium">{aberta.nome}</h2><dl className="flex gap-4">{doTopo('Saldo inicial', saldo.inicial)}{doTopo('Saldo atual', saldo.atual)}</dl></div>
+      <div className="flex items-center gap-2.5 border-b border-linha/70 px-4 py-2.5 md:border-0 md:p-0"><Selo nome={aberta.nome} cor={aberta.cor} icone={aberta.icone} bandeira={aberta.bandeira} quadrado={aberta.tipo === 'cartao'} className="size-8" /><h2 className="min-w-0 flex-1 truncate md:max-w-44 md:font-medium">{aberta.nome}</h2><dl className="flex gap-4">{doTopo('Saldo inicial', saldo.inicial)}{doTopo('Saldo atual', saldo.atual)}</dl></div>
       {somasDoMes}
     </div>
   ) : somasDoMes;
   return (
-    <Tela titulo="Lançamentos" topo={resumo} acoes={[{ nome: 'Nova despesa', icone: 'remove', acao: () => abrir({ janela: 'lancamento', tipo: 'despesa' }) }, { nome: 'Nova receita', icone: 'add', acao: () => abrir({ janela: 'lancamento', tipo: 'receita' }) }, { nome: 'Nova transferência', icone: 'swap_horiz', acao: () => abrir({ janela: 'lancamento', tipo: 'transferencia' }) }]}>
+    <Tela titulo="Lançamentos" topo={resumo} acoes={aberta ? menu(aberta).filter((i) => !i || i === 'linha' || i.nome !== 'Extrato') : [{ nome: 'Nova despesa', icone: 'remove', acao: () => abrir({ janela: 'lancamento', tipo: 'despesa' }) }, { nome: 'Nova receita', icone: 'add', acao: () => abrir({ janela: 'lancamento', tipo: 'receita' }) }, { nome: 'Nova transferência', icone: 'swap_horiz', acao: () => abrir({ janela: 'lancamento', tipo: 'transferencia' }) }]}>
       <div role="toolbar" aria-label="Filtros" className="-mx-3 flex items-center gap-2 overflow-x-auto px-3 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
         {filtros.map((x) => (
           <span key={x.k} className={cx('flex shrink-0 items-center rounded-full border', x.atual ? 'border-azul bg-azul-leve text-azul-forte' : 'border-linha bg-papel')}>

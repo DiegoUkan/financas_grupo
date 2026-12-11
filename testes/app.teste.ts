@@ -22,7 +22,7 @@ import type { Categoria, Conta, Serie } from '../dominio/tipos.ts';
 const ctx: Contexto = { pessoaId: 'ana', novoId };
 const conta = (m: Partial<Conta> = {}): Conta => ({
   id: 'c1', espaco_id: 'e1', dono_id: 'ana', compartilhado: true, nome: 'Banco', tipo: 'corrente', saldo_inicial: 10000, no_total: true, arquivada: false, cor: null, icone: null, ordem: 0,
-  limite: null, dia_vencimento: null, fechamento_regra: null, fechamento_valor: null, conta_pagamento_id: null, final_cartao: null, ...m,
+  limite: null, dia_vencimento: null, fechamento_regra: null, fechamento_valor: null, conta_pagamento_id: null, final_cartao: null, bandeira: null, vencimento_util: false, principal: false, ...m,
 });
 const cartao = (m: Partial<Conta> = {}) => conta({ id: 'k1', nome: 'Cartão', tipo: 'cartao', saldo_inicial: 0, limite: 100000, dia_vencimento: 10, fechamento_regra: 'dias_antes', fechamento_valor: 7, conta_pagamento_id: 'c1', ...m });
 const rascunho = (m: Partial<Rascunho> = {}): Rascunho => ({ tipo: 'despesa', descricao: 'Pão', valor: 500, categoria_id: null, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: '2026-12-05', ...m });
@@ -83,7 +83,7 @@ test('fatura: aberta, fechada, atrasada e paga; pagamento não muda o total gast
   assert.deepEqual(r('2026-12-13', [...compras, ...pago]), [4001, 0, 'paga']);
   assert.equal(pago[0].valor + pago[1].valor, 0);
   assert.equal(totalDo([...compras, ...pago], 'despesa'), 4001);
-  const s = somar([...compras, ...pago], '2026-12');
+  const s = somar([...compras, ...pago], '2026-12', '2026-12-13');
   assert.deepEqual(saldoDaConta(conta(), s, [conta(), k]), { inicial: 10000, atual: 5999, previsto: 5999 });
   assert.equal(limiteUsado(k, s), 0);
 });

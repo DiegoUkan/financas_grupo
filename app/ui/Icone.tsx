@@ -5,9 +5,9 @@ export type NomeIcone = keyof typeof SIMBOLOS;
 const cheios: Record<string, string> = CHEIOS;
 export const ICONES_CATEGORIA = Object.keys(CHEIOS);
 
-const Desenho = ({ d, className }: { d: string; className: string }) => <svg viewBox="0 -960 960 960" fill="currentColor" aria-hidden="true" className={`shrink-0 ${className.includes('size-') ? '' : 'size-5 '}${className}`}><path d={d} /></svg>;
+const Desenho = ({ d, className, caixa = '0 -960 960 960' }: { d: string; className: string; caixa?: string }) => <svg viewBox={caixa} fill="currentColor" aria-hidden="true" className={`shrink-0 ${className.includes('size-') ? '' : 'size-5 '}${className}`}><path d={d} /></svg>;
 export const Icone = ({ nome, className = 'size-5' }: { nome: NomeIcone; className?: string }) => <Desenho d={SIMBOLOS[nome]} className={className} />;
-export const IconeCategoria = ({ nome, className = 'size-5' }: { nome: string | null | undefined; className?: string }) => <Desenho d={cheios[nome ?? ''] ?? CHEIOS.category} className={className} />;
+export const IconeCategoria = ({ nome, className = 'size-5' }: { nome: string | null | undefined; className?: string }) => <Desenho caixa="0 0 24 24" d={cheios[nome ?? ''] ?? CHEIOS.category} className={className} />;
 
 /** Estrela do assistente, nas cores da marca. */
 export function Estrela({ className = 'size-5' }: { className?: string }) {

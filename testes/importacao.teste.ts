@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { centavos, dataIso, datasCalculadas } from '../dominio/lancamento.ts';
 import { combinar, corrigirAcentos, lerDespesas } from '../importacao/minhas-financas.ts';
+import { gerarFixas } from '../dominio/series.ts';
 import type { Lancamento } from '../dominio/tipos.ts';
 import { conferir, emLotes, juntarArquivos, marcar, montar, parcelasQueFaltam, semContas, type Item } from '../importacao/preparar.ts';
 
@@ -224,4 +225,33 @@ test('conta movida de espaço: fica de fora aqui, e lá a fixa dela não é cria
   const aqui = semContas(itens, new Set(['Reserva'])); assert.ok(aqui.length < itens.length && aqui.every((i) => i.conta !== 'Reserva' && i.conta_destino !== 'Reserva'));
   const la = { espacoId: 'loja', contas: [{ ...banco, espaco_id: 'loja' }], series: antes.series.map((s) => ({ ...s, espaco_id: 'loja' })), destinos: { 'Banco A': { id: banco.id }, Reserva: { nova: 'poupanca' as const } } };
   assert.ok(antes.series.length > 1); assert.equal(preparar(itens, { ...la, outrosEspacos: ['fam'] }).series.length, 0); assert.equal(preparar(itens, la).series.length, antes.series.length);
+});
+
+test('cartão cadastrado: as compras entram na fatura dele, o que já foi pago vira pagamento, e importar de novo não repete', () => {
+  const banco = { ...preparar(marcar(lerTudo([DETALHADO]))).contas[0]!, id: 'banco' }, cartao = { ...banco, id: 'cartao', nome: 'Cartão A', tipo: 'cartao' as const, dia_vencimento: 2, fechamento_regra: 'dias_antes' as const, fechamento_valor: 7, conta_pagamento_id: 'banco', vencimento_util: true };
+  const contas = [banco, cartao], destinos = { 'Banco A': { id: 'banco' } }, itens = marcar(lerTudo([DETALHADO])), p = preparar(itens, { contas, destinos }), ls = p.grupos.flat();
+  const soma = (conta: string, mes: string) => ls.filter((l) => l.conta_id === conta && l.mes_caixa === mes).reduce((t, l) => t + l.valor, 0);
+  assert.deepEqual(p.contas, []);
+  assert.deepEqual([soma('cartao', '2026-12'), soma('cartao', '2026-11')], [0, 0], 'fatura paga fecha em zero');
+  const pagos = ls.filter((l) => l.tipo === 'pagamento_fatura' && l.conta_id === 'banco').map((l) => [l.valor, l.caixa_em]).sort();
+  assert.deepEqual(pagos, [[-3000, '2026-11-02'], [-90010, '2026-12-02']]);
+  assert.equal(ls.filter((l) => l.conta_id === 'banco').reduce((t, l) => t + l.valor, 0), preparar(itens).grupos.flat().reduce((t, l) => t + l.valor, 0), 'na conta sai o mesmo dinheiro');
+  const fone = ls.find((l) => l.descricao === 'Fone')!;
+  assert.deepEqual([fone.conta_id, fone.efetivado_em, fone.vence_em, p.series.find((s) => s.id === fone.serie_id)!.conta_id], ['cartao', '2026-10-20', '2026-12-02', 'cartao']);
+  assert.ok([...conferir(marcar(lerTudo([DETALHADO])), ls, () => 'banco', contas).values()].every((s) => s === 'repetido'));
+  // Lançada à mão no cartão: avisa que parece a mesma.
+  const aMao = ls.filter((l) => l.descricao === 'Padaria').map((l) => ({ ...l, origem_chave: null, importacao_id: null, descricao: 'Pão' }));
+  assert.equal(conferir(itens, aMao, () => 'banco', contas).get(itens.find((i) => i.descricao === 'Padaria')!.chave), 'parecido');
+  // A fatura já foi paga no app: não paga outra vez.
+  const jaPago = ls.filter((l) => l.tipo === 'pagamento_fatura'), soCompra = itens.filter((i) => i.descricao === 'Padaria');
+  assert.equal(preparar(soCompra, { contas, destinos, existentes: jaPago }).grupos.flat().filter((l) => l.tipo === 'pagamento_fatura').length, 0);
+});
+
+test('fixa no cartão se repete pelo dia da compra', () => {
+  const linha = '"Assinatura","30.00","28/11/2026","02/01/2027","","Serviços","","Banco A","","Cartão A","","Assinatura"', [i] = marcar(lerTudo([linha]));
+  const banco = { ...preparar(marcar(lerTudo([DETALHADO]))).contas[0]!, id: 'banco' }, cartao = { ...banco, id: 'cartao', nome: 'Cartão A', tipo: 'cartao' as const, dia_vencimento: 2, fechamento_regra: 'dias_antes' as const, fechamento_valor: 7, conta_pagamento_id: 'banco', vencimento_util: false };
+  const p = preparar([{ ...i!, recorrencia: 'fixa' }], { contas: [banco, cartao], destinos: { 'Banco A': { id: 'banco' } } }), s = p.series[0]!;
+  assert.deepEqual([s.conta_id, s.inicia_em, s.gerada_ate], ['cartao', '2026-11-28', '2026-11']);
+  const [seguinte] = gerarFixas(s, [cartao], '2026-12', CTX());
+  assert.deepEqual([seguinte!.lancado_em, seguinte!.vence_em], ['2026-12-28', '2027-02-02']);
 });

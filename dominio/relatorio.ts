@@ -80,7 +80,7 @@ export function paraCsv(ls: Lancamento[], categorias: Categoria[], contas: Conta
   const campo = (s: string) => { const t = /^[=+\-@\t]/.test(s) ? `'${s}` : s; return /[;"\n]/.test(t) ? `"${t.replaceAll('"', '""')}"` : t; };
   const linhas = ls.map((l) => {
     const c = l.categoria_id ? cat.get(l.categoria_id) : undefined, mae = c?.pai_id ? cat.get(c.pai_id)?.nome : undefined, data = (d: string | null) => (d ? d.split('-').reverse().join('/') : '');
-    return [data(l.lancado_em), data(l.vence_em), data(l.efetivado_em), campo(l.descricao), campo(mae ?? c?.nome ?? ''), campo(mae ? c!.nome : ''), campo(conta.get(l.conta_id) ?? ''), (l.valor / 100).toFixed(2).replace('.', ','), l.parcelas ? `${l.parcela}/${l.parcelas}` : '', campo(l.observacoes ?? '')].join(';');
+    return [data(l.lancado_em), data(l.vence_em), data(l.efetivado_em), campo(l.descricao), campo(mae ?? c?.nome ?? ''), campo(mae ? c!.nome : ''), campo(conta.get(l.conta_id) ?? ''), (l.valor / 100).toFixed(2).replace('.', ','), l.parcela && l.parcelas ? `${l.parcela}/${l.parcelas}` : '', campo(l.observacoes ?? '')].join(';');
   });
   return `﻿Data;Vencimento;Pago em;Descrição;Categoria;Subcategoria;Conta;Valor;Parcela;Observações\r\n${linhas.join('\r\n')}\r\n`;
 }

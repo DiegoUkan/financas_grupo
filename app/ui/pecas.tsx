@@ -1,9 +1,10 @@
 // Peças básicas, usadas em todas as telas.
 import { DropdownMenu, Tabs, Tooltip } from 'radix-ui';
 import { type ButtonHTMLAttributes, type ReactNode } from 'react';
-import { iniciais } from '../../dominio/bancos.ts';
+import { iniciais, logoDaConta } from '../../dominio/bancos.ts';
 import { reais } from '../../dominio/lancamento.ts';
 import { Icone, IconeCategoria, type NomeIcone } from './Icone.tsx';
+import { LOGOS } from './logos.ts';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
@@ -62,14 +63,16 @@ export function Cartao({ titulo, sub, acoes, children, className, semMargem }: {
   );
 }
 
-/** Círculo da conta ou da categoria: ícone, quando há, ou as iniciais. */
-export function Selo({ nome, cor, icone, className = 'size-9', quadrado }: { nome: string; cor: string | null | undefined; icone?: string | null; className?: string; quadrado?: boolean }) {
-  const fundo = cor ?? '#546e7a', sigla = iniciais(nome);
-  return (
-    <span aria-hidden="true" style={{ background: fundo, color: tintaSobre(fundo) }} className={cx('grid shrink-0 place-items-center overflow-hidden', quadrado ? 'rounded-[28%]' : 'rounded-full', className)}>
-      {icone ? <IconeCategoria nome={icone} className="size-[56%]" /> : <svg viewBox="0 0 40 40" className="size-full"><text x="20" y="20.500" textAnchor="middle" dominantBaseline="central" fill="currentColor" fontWeight="700" fontSize={sigla.length > 1 ? 17 : 21}>{sigla}</text></svg>}
+/** Círculo da conta ou da categoria: o logotipo do banco, o ícone ou as iniciais. No cartão, a bandeira fica no canto. */
+export function Selo({ nome, cor, icone, className = 'size-9', quadrado, bandeira }: { nome: string; cor: string | null | undefined; icone?: string | null; className?: string; quadrado?: boolean; bandeira?: string | null }) {
+  const fundo = cor ?? '#546e7a', sigla = iniciais(nome), logo = LOGOS[logoDaConta(nome, icone) ?? ''], marca = bandeira && LOGOS[bandeira];
+  const circulo = (classe: string) => (
+    <span aria-hidden="true" style={logo ? undefined : { background: fundo, color: tintaSobre(fundo) }} className={cx('grid shrink-0 place-items-center overflow-hidden', quadrado ? 'rounded-[28%]' : 'rounded-full', logo && 'bg-white ring-1 ring-black/8', classe)}>
+      {logo ? <img src={logo} alt="" draggable={false} className="size-full object-cover" /> : icone && !icone.startsWith('banco:') ? <IconeCategoria nome={icone} className="size-[56%]" /> : <svg viewBox="0 0 40 40" className="size-full"><text x="20" y="20.500" textAnchor="middle" dominantBaseline="central" fill="currentColor" fontWeight="700" fontSize={sigla.length > 1 ? 17 : 21}>{sigla}</text></svg>}
     </span>
   );
+  if (!marca) return circulo(className);
+  return <span aria-hidden="true" className={cx('relative inline-block shrink-0', className)}>{circulo('size-full')}<img src={marca} alt="" draggable={false} className="absolute -right-[16%] -bottom-[12%] size-[52%] rounded-full bg-white shadow-sm ring-1 ring-black/10" /></span>;
 }
 
 export type ItemMenu = { nome: string; icone?: NomeIcone; acao: () => void; perigo?: boolean; marcado?: boolean } | 'linha' | false | null | undefined;
@@ -90,7 +93,7 @@ export function Menu({ itens, children, lado = 'end' }: { itens: ItemMenu[]; chi
   );
 }
 export const MenuMais = ({ itens, rotulo = 'Mais opções', className }: { itens: ItemMenu[]; rotulo?: string; className?: string }) => (
-  <Menu itens={itens}><button type="button" aria-label={rotulo} className={cx('toque grid size-11 shrink-0 place-items-center rounded-full text-fraco transition-colors md:size-9', className)}><Icone nome="more_horiz" className="size-6" /></button></Menu>
+  <Menu itens={itens}><button type="button" aria-label={rotulo} className={cx('toque grid size-11 shrink-0 place-items-center rounded-full text-fraco transition-colors md:size-9', className)}><Icone nome="more_vert" className="size-6" /></button></Menu>
 );
 
 /** Abas com linha embaixo. A cor acompanha o assunto: vermelho em despesas, verde em receitas. */

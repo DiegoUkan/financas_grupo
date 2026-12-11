@@ -156,4 +156,10 @@ export function useGerarFixas() {
   }, [mes, todas, isPending, series.lista, series.isPending, series.isFetching, ctx, gravar]);
 }
 
+/** Compras fixas do cartão que ainda não foram geradas, só para mostrar quanto as próximas faturas devem dar. */
+export function useFixasDoCartao(ate: string): Lancamento[] {
+  const { todas } = useContas(), { lista } = useLista('series'), ctx = useContexto();
+  return useMemo(() => lista.filter((s) => todas.some((c) => c.id === s.conta_id && c.tipo === 'cartao')).flatMap((s) => gerarFixas(s, todas, ate, ctx)), [lista, todas, ctx, ate]);
+}
+
 export const nomeDaConta = (c: Conta | undefined) => c?.nome ?? 'Conta particular';

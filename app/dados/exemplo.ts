@@ -24,14 +24,14 @@ export function exemplo(hoje = agora()): { [T in Tabela]: Linhas[T][] } {
   const cat = (nome: string, tipo = 'despesa') => categorias.find((c) => c.nome === nome && c.tipo === tipo)!.id;
 
   const conta = (id: string, nome: string, tipo: Conta['tipo'], cor: string, saldo: number, m: Partial<Conta> = {}): Conta => ({
-    ...dono, id, nome, tipo, cor, saldo_inicial: saldo, no_total: true, arquivada: false, icone: null, ordem: 0,
-    limite: null, dia_vencimento: null, fechamento_regra: null, fechamento_valor: null, conta_pagamento_id: null, final_cartao: null, ...m,
+    ...dono, id, nome, tipo, cor, saldo_inicial: saldo, no_total: true, arquivada: false, icone: null, ordem: 0, principal: false,
+    limite: null, dia_vencimento: null, fechamento_regra: null, fechamento_valor: null, conta_pagamento_id: null, final_cartao: null, bandeira: null, vencimento_util: false, ...m,
   });
-  const nubank = conta('nubank', 'Nubank', 'corrente', '#8a05be', 238000), itau = conta('itau', 'Itaú', 'corrente', '#ec7000', 96000, { ordem: 1 });
+  const nubank = conta('nubank', 'Nubank', 'corrente', '#8a05be', 238000, { principal: true }), itau = conta('itau', 'Itaú', 'corrente', '#ec7000', 96000, { ordem: 1 });
   const dinheiro = conta('dinheiro', 'Carteira', 'dinheiro', '#43a047', 12000, { ordem: 2, compartilhado: false });
   const reserva = conta('reserva', 'Reserva', 'poupanca', '#1e88e5', 620000, { ordem: 3, no_total: false });
-  const cNu = conta('cartao-nu', 'Nubank', 'cartao', '#8a05be', 0, { limite: 800000, dia_vencimento: 10, fechamento_regra: 'dias_antes', fechamento_valor: 7, conta_pagamento_id: 'nubank', final_cartao: '4821' });
-  const cItau = conta('cartao-itau', 'Itaú Platinum', 'cartao', '#ec7000', 0, { ordem: 1, limite: 600000, dia_vencimento: 17, fechamento_regra: 'dia_fixo', fechamento_valor: 9, conta_pagamento_id: 'itau', final_cartao: '1097' });
+  const cNu = conta('cartao-nu', 'Nubank', 'cartao', '#8a05be', 0, { limite: 800000, dia_vencimento: 10, fechamento_regra: 'dias_antes', fechamento_valor: 7, conta_pagamento_id: 'nubank', final_cartao: '4821', bandeira: 'mastercard', vencimento_util: true });
+  const cItau = conta('cartao-itau', 'Itaú Platinum', 'cartao', '#ec7000', 0, { ordem: 1, limite: 600000, dia_vencimento: 17, fechamento_regra: 'dia_fixo', fechamento_valor: 9, conta_pagamento_id: 'itau', final_cartao: '1097', bandeira: 'visa' });
   const contas = [nubank, itau, dinheiro, reserva, cNu, cItau];
 
   const lancamentos: Lancamento[] = [], series: Serie[] = [], primeiro = somarMeses(mes, -6);

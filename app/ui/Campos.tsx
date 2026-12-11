@@ -64,7 +64,7 @@ export function Chave({ rotulo, dica, ligado, mudar, disabled }: { rotulo: React
   );
 }
 
-export type Opcao = { id: string; nome: string; detalhe?: string; cor?: string | null; icone?: string | null; filha?: boolean; busca?: string };
+export type Opcao = { id: string; nome: string; detalhe?: string; cor?: string | null; icone?: string | null; bandeira?: string | null; quadrado?: boolean; filha?: boolean; busca?: string };
 const semAcento = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 
 /** Lista com cor e ícone. Com mais de sete opções aparece a busca. */
@@ -76,7 +76,7 @@ export function Escolha({ rotulo, valor, mudar, opcoes, vazio = 'Escolher', erro
       {(id) => (
         <Popover.Root open={aberta} onOpenChange={abrir} modal>
           <Popover.Trigger id={id} type="button" className={cx(caixa, 'text-left hover:border-fraco/50', erro && 'border-vermelho')}>
-            {atual ? <>{!semSelo && <Selo nome={atual.nome} cor={atual.cor} icone={atual.icone} className="size-7" />}<span className="min-w-0 flex-1 truncate">{atual.nome}</span></> : <span className="flex-1 truncate text-fraco">{vazio}</span>}
+            {atual ? <>{!semSelo && <Selo nome={atual.nome} cor={atual.cor} icone={atual.icone} bandeira={atual.bandeira} quadrado={atual.quadrado} className="size-7" />}<span className="min-w-0 flex-1 truncate">{atual.nome}</span></> : <span className="flex-1 truncate text-fraco">{vazio}</span>}
             <Icone nome="keyboard_arrow_down" className="size-5 text-fraco" />
           </Popover.Trigger>
           <Popover.Portal>
@@ -88,7 +88,7 @@ export function Escolha({ rotulo, valor, mudar, opcoes, vazio = 'Escolher', erro
                   {semNada && <Item valor="-" chaves={[semNada]} marcado={!valor} escolher={() => escolher(null)}><span className="flex-1 text-fraco">{semNada}</span></Item>}
                   {opcoes.map((o) => (
                     <Item key={o.id} valor={o.id} chaves={[o.nome, o.busca ?? '']} marcado={o.id === valor} escolher={() => escolher(o.id)} recuo={o.filha}>
-                      {!semSelo && <Selo nome={o.nome} cor={o.cor} icone={o.icone} className={o.filha ? 'size-6.5' : 'size-8'} />}<span className="min-w-0 flex-1 truncate">{o.nome}{o.detalhe && <span className="block text-[13px] text-fraco">{o.detalhe}</span>}</span>
+                      {!semSelo && <Selo nome={o.nome} cor={o.cor} icone={o.icone} bandeira={o.bandeira} quadrado={o.quadrado} className={o.filha ? 'size-6.5' : 'size-8'} />}<span className="min-w-0 flex-1 truncate">{o.nome}{o.detalhe && <span className="block text-[13px] text-fraco">{o.detalhe}</span>}</span>
                     </Item>
                   ))}
                 </Command.List>
@@ -102,4 +102,35 @@ export function Escolha({ rotulo, valor, mudar, opcoes, vazio = 'Escolher', erro
 }
 const Item = ({ valor, chaves, marcado, escolher, recuo, children }: { valor: string; chaves: string[]; marcado: boolean; escolher: () => void; recuo?: boolean; children: ReactNode }) => (
   <Command.Item value={valor} keywords={chaves} onSelect={escolher} className={cx('flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-2.5 data-[selected=true]:bg-manso', recuo && 'pl-8')}>{children}{marcado && <Icone nome="check" className="size-5 text-azul-forte" />}</Command.Item>
+);
+
+export function Contador({ rotulo, valor, min, max, mudar }: { rotulo: string; valor: number; min: number; max: number; mudar: (v: number) => void }) {
+  const certo = (v: number) => mudar(Math.min(max, Math.max(min, v || min)));
+  return (
+    <Campo rotulo={rotulo}>{(id) => (
+      <span className="flex items-center rounded-2xl border border-linha bg-manso focus-within:border-azul">
+        <button type="button" aria-label={`Diminuir ${rotulo.toLowerCase()}`} disabled={valor <= min} onClick={() => certo(valor - 1)} className="toque grid size-11 place-items-center rounded-2xl disabled:opacity-35"><Icone nome="remove" /></button>
+        <input id={id} inputMode="numeric" value={valor} onChange={(e) => certo(Number(e.target.value.replace(/\D/g, '')))} className="num w-0 min-w-0 flex-1 bg-transparent text-center text-base font-semibold outline-none" />
+        <button type="button" aria-label={`Aumentar ${rotulo.toLowerCase()}`} disabled={valor >= max} onClick={() => certo(valor + 1)} className="toque grid size-11 place-items-center rounded-2xl disabled:opacity-35"><Icone nome="add" /></button>
+      </span>
+    )}</Campo>
+  );
+}
+
+/** Anda de um em um: mês, ano ou fatura. */
+export const Setas = ({ rotulo, children, voltar, avancar, className }: { rotulo: string; children: ReactNode; voltar: () => void; avancar: () => void; className?: string }) => (
+  <div role="group" aria-label={rotulo} className={cx('flex items-center rounded-full bg-manso px-1', className)}>
+    <button type="button" aria-label="Anterior" onClick={voltar} className="toque grid size-11 place-items-center rounded-full"><Icone nome="chevron_left" className="size-6" /></button>
+    <span aria-live="polite" className="min-w-0 flex-1 text-center font-medium">{children}</span>
+    <button type="button" aria-label="Próximo" onClick={avancar} className="toque grid size-11 place-items-center rounded-full"><Icone nome="chevron_right" className="size-6" /></button>
+  </div>
+);
+
+/** Opções com explicação, uma embaixo da outra. */
+export const Opcoes = <T extends string>({ rotulo, valor, mudar, itens, disabled }: { rotulo: string; valor: T; mudar: (v: T) => void; itens: { id: T; nome: string; texto?: string; icone?: NomeIcone }[]; disabled?: boolean }) => (
+  <fieldset className="flex flex-col gap-2" disabled={disabled}><legend className="mb-1.5 text-[13.5px] font-medium text-fraco">{rotulo}</legend>
+    {itens.map((i) => (
+      <button key={i.id} type="button" role="radio" aria-checked={valor === i.id} onClick={() => mudar(i.id)} className="flex min-h-14 items-center gap-3 rounded-2xl border border-linha px-4 py-2 text-left transition-colors aria-checked:border-azul aria-checked:bg-azul-leve disabled:opacity-60">{i.icone && <Icone nome={i.icone} className="size-5.5 text-fraco" />}<span className="flex-1"><span className="block font-medium">{i.nome}</span>{i.texto && <span className="block text-[13.5px] text-fraco">{i.texto}</span>}</span>{valor === i.id && <Icone nome="check" className="text-azul-forte" />}</button>
+    ))}
+  </fieldset>
 );

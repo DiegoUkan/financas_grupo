@@ -53,7 +53,7 @@ export function Importar() {
   }
   const soltar = (e: DragEvent) => { e.preventDefault(); setSobre(false); void ler([...e.dataTransfer.files]); };
 
-  const situacao = useMemo(() => conferir(itens, existentes, (n) => { const d = destinos[n]; return d && 'id' in d ? d.id : null; }), [itens, existentes, destinos]);
+  const situacao = useMemo(() => conferir(itens, existentes, (n) => { const d = destinos[n]; return d && 'id' in d ? d.id : null; }, todas), [itens, existentes, destinos, todas]);
   // Repetido nunca entra. Parecido e compra de fatura que já está aqui só entram se a pessoa marcar.
   const entra = (i: Item) => situacao.get(i.chave) !== 'repetido' && (situacao.has(i.chave) ? fora.has(`+${i.chave}`) : !fora.has(i.chave));
   const alternar = (i: Item) => setFora((f) => { const n = new Set(f), k = situacao.has(i.chave) ? `+${i.chave}` : i.chave; if (!n.delete(k)) n.add(k); return n; });
@@ -71,7 +71,7 @@ export function Importar() {
     setErro(null); setPasso('gravando'); setFeito(0);
     const importacaoId = novoId();
     try {
-      const p = montar([...vao.map(pronto), ...extras], { arquivo: doArquivo.map(pronto), espacoId: espaco.id, outrosEspacos: espacos.filter((e) => e.id !== espaco.id).map((e) => e.id), ctx, importacaoId, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
+      const p = montar([...vao.map(pronto), ...extras], { arquivo: doArquivo.map(pronto), espacoId: espaco.id, outrosEspacos: espacos.filter((e) => e.id !== espaco.id).map((e) => e.id), ctx, importacaoId, existentes, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
       const registro: Importacao = { id: importacaoId, espaco_id: espaco.id, dono_id: ctx.pessoaId, arquivo: nomes.join(', ').slice(0, 200), criados: 0, repetidos, situacao: 'em_andamento' }, base = [criar('importacoes', registro), ...p.contas.map((c) => criar('contas', c)), ...p.categorias.map((c) => criar('categorias', c)), ...p.series.map((x) => criar('series', x))];
       for (let i = 0; i < base.length; i += POR_GRAVACAO) await gravar(base.slice(i, i + POR_GRAVACAO));
       const lotes = emLotes(p.grupos, POR_GRAVACAO), total = p.grupos.flat().length;
