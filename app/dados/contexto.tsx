@@ -1,5 +1,5 @@
 import { createContext, use } from 'react';
-import type { Conta, Espaco, Lancamento, Pessoa } from '../../dominio/tipos.ts';
+import type { Conta, Espaco, Gente, Lancamento, Pessoa } from '../../dominio/tipos.ts';
 import type { Servidor } from './servidor.ts';
 
 export type AcaoCartao = 'editar' | 'reajustar' | 'historico' | 'evolucao' | 'mover' | 'parcelar' | 'categorias' | 'datas' | 'conferir' | 'espaco' | 'remover';
@@ -14,9 +14,26 @@ export type Abrir =
 
 export type Sessao = {
   pessoa: Pessoa;
-  espaco: Espaco;
+  /** Todos os espaços que a pessoa enxerga. */
   espacos: Espaco[];
-  trocarEspaco(id: string): void;
+  /** Os marcados agora. Nunca fica vazio. */
+  vendo: Espaco[];
+  /** Marca outros espaços só por agora; ao abrir o app de novo, volta o padrão (que fica nos Ajustes). */
+  marcar(ids: string[]): void;
+  padrao: string[];
+  /** Guarda as categorias, a IA e o que é conjunto. Antes de existir a família, é o primeiro espaço da pessoa. */
+  familia: string;
+  gente: Gente[];
+  corDe(pessoaId: string): string;
+  /** O dono do espaço: a parte dele nas somas leva a cor dessa pessoa. */
+  donoDe(espacoId: string): string;
+  /** Onde nasce o que é criado sem escolher espaço: o primeiro marcado em que a pessoa pode mexer, de preferência dela. */
+  ondeCriar: Espaco | null;
+  podeMexer(espacoId: string): boolean;
+  /** Os de outra pessoa levam o nome dela, para não confundir dois "Pessoal". */
+  nomeDe(espacoId: string): string;
+  /** Mais de uma pessoa nos espaços marcados: as cores aparecem nas listas. */
+  variasPessoas: boolean;
   mes: string;
   mudarMes(mes: string): void;
   abrir(o: Abrir): void;

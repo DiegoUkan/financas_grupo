@@ -34,11 +34,21 @@ const id = (chave: string, obrigatoria = false, nota?: string): Coluna => ({ cha
 const data = (chave: string, obrigatoria = false, nota?: string): Coluna => ({ chave, tipo: 'varchar', tamanho: 10, obrigatoria, nota });
 const mes = (chave: string, obrigatoria = false, nota?: string): Coluna => ({ chave, tipo: 'varchar', tamanho: 7, obrigatoria, nota });
 const nome = (tamanho = 80): Coluna => ({ chave: 'nome', tipo: 'varchar', tamanho, obrigatoria: true });
-const espaco = id('espaco_id', true, 'Espaço (família) = time do Appwrite');
-const dono = id('dono_id', true, 'Pessoa que criou e que enxerga quando não é compartilhado');
-const compartilhado: Coluna = { chave: 'compartilhado', tipo: 'booleano', padrao: false, nota: 'true: o espaço todo vê; false: só o dono' };
+// Espaço e família são times do Appwrite. As preferências do time dizem o que ele é:
+// { tipo: 'familia' } na família; { familia, dono } no espaço. Papéis no time: 'owner' criou,
+// 'mexer' cria e muda, sem papel só vê. Cada linha: lê quem é do time, muda quem tem 'mexer'.
+const espaco = id('espaco_id', true, 'Espaço = time do Appwrite. Categoria e o que é conjunto: a família');
+const dono = id('dono_id', true, 'Pessoa que criou a linha');
+const compartilhado: Coluna = { chave: 'compartilhado', tipo: 'booleano', padrao: false, nota: 'Antigo: hoje é sempre true, quem vê é quem participa do espaço' };
+const espacos = (nota: string): Coluna => ({ chave: 'espacos', tipo: 'varchar', tamanho: 36, lista: true, nota });
 
 export const TABELAS: Tabela[] = [
+  {
+    id: 'pessoas', nome: 'Pessoas da família', acesso: 'linhas',
+    // O id da linha é o id da pessoa. Lê quem é da família; muda só a própria pessoa.
+    colunas: [id('familia_id', true), nome(80), { chave: 'cor', tipo: 'varchar', tamanho: 7, obrigatoria: true }],
+    indices: [{ chave: 'familia', tipo: 'key', colunas: ['familia_id'] }],
+  },
   {
     id: 'ia_tokens', nome: 'Tokens de outras IAs', acesso: 'servidor',
     colunas: [
@@ -107,6 +117,8 @@ export const TABELAS: Tabela[] = [
       { chave: 'cor', tipo: 'varchar', tamanho: 7 },
       { chave: 'icone', tipo: 'varchar', tamanho: 40 },
       { chave: 'arquivada', tipo: 'booleano', padrao: false },
+      espacos('Vazio: aparece em todos os espaços da família'),
+      { chave: 'conferir', tipo: 'booleano', padrao: false, nota: 'Veio de outro espaço sem par com o mesmo nome' },
     ],
     indices: [{ chave: 'espaco_tipo', tipo: 'key', colunas: ['espaco_id', 'tipo'] }],
   },
@@ -121,7 +133,8 @@ export const TABELAS: Tabela[] = [
       { chave: 'valor', tipo: 'centavos', obrigatoria: true },
       id('conta_id', true),
       id('conta_destino_id', false, 'Só em transferência'),
-      id('categoria_id'),
+      id('categoria_id', false, 'Na transferência entre espaços: a do lado que paga'),
+      id('categoria_destino_id', false, 'Só na transferência entre espaços: a do lado que recebe'),
       data('inicia_em', true, 'Vencimento da primeira ocorrência'),
       data('termina_em', false, 'Vazio na fixa sem fim'),
       { chave: 'parcela_inicial', tipo: 'inteiro', min: 1, padrao: 1 },
@@ -181,6 +194,7 @@ export const TABELAS: Tabela[] = [
       { chave: 'valor', tipo: 'centavos', obrigatoria: true },
       { chave: 'base', tipo: 'opcao', opcoes: ['caixa', 'compra'], padrao: 'caixa', nota: 'Conta pelo vencimento ou pelo dia da compra' },
       mes('mes_inicio', true), mes('mes_fim'),
+      espacos('Só no orçamento conjunto (espaco_id é a família): de quais espaços o gasto é somado'),
     ],
     indices: [{ chave: 'espaco_inicio', tipo: 'key', colunas: ['espaco_id', 'mes_inicio'] }],
   },

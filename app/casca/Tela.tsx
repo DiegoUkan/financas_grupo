@@ -11,6 +11,7 @@ import { GUARDADO } from '../dados/servidor.ts';
 import { Icone, Marca } from '../ui/Icone.tsx';
 import { Botao, BotaoIcone, cx, Dica, Menu, MenuMais, type ItemMenu } from '../ui/pecas.tsx';
 import { ContextoCasca } from './Casca.tsx';
+import { SeletorDeEspacos } from './Visao.tsx';
 
 function Mes({ celular }: { celular?: boolean }) {
   const { mes, mudarMes } = useSessao(), agora = hoje().slice(0, 7), outroAno = mes.slice(0, 4) !== agora.slice(0, 4);
@@ -61,7 +62,7 @@ export function useConta(): ItemMenu[] {
 
 type Props = { titulo: string; semMes?: boolean; acoes?: ItemMenu[]; topo?: ReactNode; children: ReactNode; larga?: boolean; novo?: () => void; rotuloNovo?: string; semNovo?: boolean };
 export function Tela({ titulo, semMes, acoes = [], topo, children, larga = true, novo, rotuloNovo = 'Novo lançamento', semNovo }: Props) {
-  const { pessoa, espaco, espacos, trocarEspaco, abrir } = useSessao(), { alternarMenu, abrirGaveta } = use(ContextoCasca), conta = useConta(), inicio = titulo === 'Início', { demonstracao } = useServidor();
+  const { pessoa, abrir } = useSessao(), { alternarMenu, abrirGaveta } = use(ContextoCasca), conta = useConta(), inicio = titulo === 'Início', { demonstracao } = useServidor();
   const criar = novo ?? (() => abrir({ janela: 'lancamento' }));
   useEffect(() => { document.title = inicio ? 'Finanças' : `${titulo} | Finanças`; }, [titulo, inicio]);
   return (
@@ -88,9 +89,7 @@ export function Tela({ titulo, semMes, acoes = [], topo, children, larga = true,
         {!semMes && <Mes />}
         {!semNovo && <Dica texto={novo ? rotuloNovo : `${rotuloNovo} (N)`}><button type="button" aria-label={rotuloNovo} onClick={criar} className="grid size-10 shrink-0 place-items-center rounded-full bg-azul-botao text-white transition-[filter] hover:brightness-110"><Icone nome="add" className="size-6" /></button></Dica>}
         {acoes.some(Boolean) && <MenuMais itens={acoes} rotulo="Opções da tela" className="bg-manso md:size-10" />}
-        <Menu itens={espacos.map((e) => ({ nome: e.nome, icone: 'group' as const, marcado: e.id === espaco.id, acao: () => trocarEspaco(e.id) }))}>
-          <button type="button" aria-label={`Espaço: ${espaco.nome}`} className="flex h-10 items-center gap-2.5 rounded-full bg-manso pr-2.5 pl-1.5 hover:bg-linha/70"><span className="grid size-7 place-items-center rounded-full bg-azul-botao text-white"><Icone nome="group" className="size-4.5" /></span><span className="max-w-36 truncate lg:min-w-20 lg:text-left">{espaco.nome}</span><Icone nome="keyboard_arrow_down" className="size-5 text-fraco" /></button>
-        </Menu>
+        <SeletorDeEspacos />
         <Menu itens={conta}><button type="button" aria-label={`Conta de ${pessoa.nome}`} className="rounded-full"><Avatar nome={pessoa.nome} className="size-10" /></button></Menu>
       </header>
 

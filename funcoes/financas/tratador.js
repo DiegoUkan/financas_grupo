@@ -121,17 +121,32 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
       return atenderMcp(pedido, { espacoId: t.espaco_id, pessoaId: t.pessoa_id, nivel: t.nivel, hoje: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora()) });
     },
 
-    async '/convites/criar'({ espacoId, email, separado }, pessoaId) {
-      await soDono(espacoId, pessoaId);
+    /** `familia`: quem convida tem de poder mexer nela. `separado`: a pessoa não entra em nada, começa do zero. */
+    async '/convites/criar'({ familia, email, separado }, pessoaId) {
+      const r = await papeis(familia, pessoaId);
+      if (!r.includes('owner') && !r.includes('mexer')) throw new Recusa(403, 'Só quem pode mexer na família pode convidar.');
       const e = String(email ?? '').trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e) || e.length > 254) throw new Recusa(400, 'Informe um e-mail válido.');
       const codigo = randomBytes(24).toString('base64url'), expira = new Date(agora().getTime() + 7 * 86_400_000).toISOString();
-      await db.createRow({ databaseId: BANCO, tableId: 'convites', rowId: randomBytes(16).toString('hex'), permissions: [], data: { email: e, codigo_hash: resumo(codigo), espaco_id: separado ? null : espacoId, criado_por: pessoaId, expira_em: expira, usado_em: null } });
+      await db.createRow({ databaseId: BANCO, tableId: 'convites', rowId: randomBytes(16).toString('hex'), permissions: [], data: { email: e, codigo_hash: resumo(codigo), espaco_id: separado ? null : String(familia), criado_por: pessoaId, expira_em: expira, usado_em: null } });
       return { codigo, expira_em: expira };
     },
     async '/convites/ver'({ codigo }) {
-      const c = await convite(codigo), espaco = c.espaco_id ? await teams.get({ teamId: c.espaco_id }).catch(() => null) : null;
-      return { email: c.email, espaco: espaco?.name ?? null, temConta: (await users.list({ queries: [Query.equal('email', c.email), Query.limit(1)] })).users.length > 0 };
+      const c = await convite(codigo), time = c.espaco_id ? await teams.get({ teamId: c.espaco_id }).catch(() => null) : null;
+      return { email: c.email, espaco: time?.name ?? null, familia: ehFamilia(time), temConta: (await users.list({ queries: [Query.equal('email', c.email), Query.limit(1)] })).users.length > 0 };
+    },
+    /** Só o dono divide, e só com quem já é da família do espaço. Dividir de novo muda o nível. */
+    async '/espacos/dividir'({ espacoId, pessoaId: alvo, nivel }, pessoaId) {
+      await soDono(espacoId, pessoaId);
+      if (!['ver', 'mexer'].includes(nivel)) throw new Recusa(400, 'Escolha se a pessoa só vê ou também pode mexer.');
+      const familia = (await teams.get({ teamId: String(espacoId) })).prefs?.familia;
+      if (!familia) throw new Recusa(409, 'Este espaço ainda não faz parte de uma família.');
+      const naFamilia = (await teams.listMemberships({ teamId: familia, queries: [Query.equal('userId', String(alvo)), Query.limit(1)] })).memberships.some((m) => m.userId === alvo && m.confirm);
+      if (!naFamilia) throw new Recusa(403, 'Só dá para dividir com quem é da família.');
+      const roles = nivel === 'mexer' ? ['mexer'] : [], ja = (await teams.listMemberships({ teamId: String(espacoId), queries: [Query.equal('userId', String(alvo)), Query.limit(1)] })).memberships.find((m) => m.userId === alvo);
+      if (ja?.roles.includes('owner')) throw new Recusa(409, 'Esta pessoa é a dona do espaço.');
+      await (ja ? teams.updateMembership({ teamId: String(espacoId), membershipId: ja.$id, roles }) : teams.createMembership({ teamId: String(espacoId), userId: String(alvo), roles }));
+      return { ok: true };
     },
     /** Quem já tem conta precisa estar dentro dela; quem não tem cria com a senha que escolher. */
     async '/convites/aceitar'({ codigo, nome, senha }, pessoaId) {
@@ -144,7 +159,9 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
       try {
         const id = existente?.$id ?? randomBytes(16).toString('hex');
         if (!existente) await users.create({ userId: id, email: c.email, password: String(senha), name: String(nome).trim().slice(0, 80) });
-        if (c.espaco_id) await teams.createMembership({ teamId: c.espaco_id, userId: id, roles: [] });
+        // Na família a pessoa pode mexer (nas categorias e no que é conjunto) e cria o próprio espaço ao entrar.
+        // Convite antigo, para um espaço: entra só vendo, e o dono decide depois.
+        if (c.espaco_id) await teams.createMembership({ teamId: c.espaco_id, userId: id, roles: ehFamilia(await teams.get({ teamId: c.espaco_id }).catch(() => null)) ? ['mexer'] : [] });
       } catch (e) {
         await db.updateRow({ databaseId: BANCO, tableId: 'convites', rowId: c.$id, data: { usado_em: null } }).catch(() => {});
         throw e?.type === 'user_already_exists' ? new Recusa(409, 'Este e-mail já tem conta. Entre com ela e abra o convite de novo.') : e?.type?.startsWith?.('password') || e?.type === 'general_argument_invalid' ? new Recusa(400, 'Escolha uma senha mais forte.') : e;
@@ -153,6 +170,7 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
     },
   };
   const NIVEIS = ['leitura', 'lancar', 'tudo'];
+  const ehFamilia = (time) => time?.prefs?.tipo === 'familia';
   const tokensDe = async (espacoId, pessoaId) => (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('pessoa_id', pessoaId), Query.equal('espaco_id', espacoId), Query.limit(50)] })).rows;
   const resumo = (codigo) => createHash('sha256').update(String(codigo)).digest('hex');
   async function convite(codigo) {

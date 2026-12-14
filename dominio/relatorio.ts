@@ -3,6 +3,7 @@ import { fimDoMes, inicioDoMes, nomeDoMes, somarMeses } from './mes.ts';
 import { recorrenciaDe, SEM_CATEGORIA, type Lado, type Recorrencia } from './resumo.ts';
 import { saldoGeral } from './saldo.ts';
 import type { Categoria, Conta, Lancamento, Somas } from './tipos.ts';
+import { tipoDe } from './visao.ts';
 
 export type Filtro = {
   de: string; ate: string; por: 'caixa_em' | 'lancado_em'; tipo: 'todos' | Lado; situacao: 'todas' | 'pagas' | 'pendentes'; recorrencia: 'todas' | Recorrencia;
@@ -36,8 +37,10 @@ const plano = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCa
 export function filtrar(ls: Lancamento[], f: Filtro, categorias: Categoria[]): Lancamento[] {
   const pai = new Map(categorias.map((c) => [c.id, c.pai_id])), cats = new Set(f.categorias), contas = new Set(f.contas), tags = new Set(f.etiquetas), texto = plano(f.texto.trim());
   return ls.filter((l) => {
-    if (l.tipo !== 'despesa' && l.tipo !== 'receita') return false; // transferência e pagamento de fatura contariam duas vezes
-    if (l[f.por] < f.de || l[f.por] > f.ate || (f.tipo !== 'todos' && l.tipo !== f.tipo)) return false;
+    // Transferência e pagamento de fatura contariam duas vezes. A transferência de fora da visão, com categoria, conta.
+    const tipo = tipoDe(l);
+    if (tipo !== 'despesa' && tipo !== 'receita') return false;
+    if (l[f.por] < f.de || l[f.por] > f.ate || (f.tipo !== 'todos' && tipo !== f.tipo)) return false;
     if (f.situacao !== 'todas' && (f.situacao === 'pagas') !== !!l.efetivado_em) return false;
     if (f.recorrencia !== 'todas' && recorrenciaDe(l) !== f.recorrencia) return false;
     if (cats.size && !(l.categoria_id ? cats.has(l.categoria_id) || cats.has(pai.get(l.categoria_id) ?? '') : cats.has(SEM_CATEGORIA))) return false;
@@ -59,7 +62,7 @@ export function agrupar(ls: Lancamento[], f: Filtro, categorias: Categoria[], co
     else { const x = f.agrupar === 'categoria' ? mae ?? c : c; g = { id: x?.id ?? SEM_CATEGORIA, nome: x?.nome ?? 'Sem categoria', mae: f.agrupar === 'subcategoria' ? mae?.nome ?? null : null, cor: x?.cor ?? mae?.cor ?? '#8a94a6', icone: x?.icone ?? mae?.icone ?? null }; }
     const atual = grupos.get(g.id) ?? { ...g, entradas: 0, saidas: 0, linhas: [] };
     grupos.set(g.id, atual);
-    if (l.tipo === 'receita') atual.entradas += l.valor; else atual.saidas -= l.valor;
+    if (tipoDe(l) === 'receita') atual.entradas += l.valor; else atual.saidas -= l.valor;
     atual.linhas.push(l);
   }
   return [...grupos.values()].sort((a, b) => (f.agrupar === 'mes' ? a.id.localeCompare(b.id) : Math.abs(b.saidas) + Math.abs(b.entradas) - Math.abs(a.saidas) - Math.abs(a.entradas)));

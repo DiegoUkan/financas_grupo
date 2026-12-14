@@ -14,7 +14,8 @@ import { Chave, Dinheiro, Escolha } from '../ui/Campos.tsx';
 import { Icone } from '../ui/Icone.tsx';
 import { Confirmar } from '../ui/Janela.tsx';
 import { Abas, Botao, Cartao, cx, Erro, Etiqueta, Fichas, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
-import { NOMES_CONTA, QuemVe } from './Contas.tsx';
+import { NOMES_CONTA } from './Contas.tsx';
+import { EscolherEspaco } from '../casca/Visao.tsx';
 
 type Passo = 'arquivos' | 'contas' | 'conferir' | 'gravando' | 'pronto';
 const PASSOS = ['Arquivos', 'Contas', 'Conferir'], NAO = 'nao-importar';
@@ -27,9 +28,11 @@ function Trilha({ passo }: { passo: Passo }) {
 }
 
 export function Importar() {
-  const { espaco, espacos } = useSessao(), s = useServidor(), cache = useQueryClient(), { contas, todas } = useContas(), categorias = useLista('categorias'), series = useLista('series'), feitas = useLista('importacoes'), ctx = useContexto(), gravar = useGravar(), entrada = useRef<HTMLInputElement>(null);
+  const { ondeCriar, espacos, podeMexer, donoDe, nomeDe, pessoa, familia } = useSessao(), s = useServidor(), cache = useQueryClient(), { tudo } = useContas(), categorias = useLista('categorias'), series = useLista('series'), feitas = useLista('importacoes'), ctx = useContexto(), gravar = useGravar(), entrada = useRef<HTMLInputElement>(null);
   const [passo, setPasso] = useState<Passo>('arquivos'), [nomes, setNomes] = useState<string[]>([]), [doArquivo, setDoArquivo] = useState<Item[]>([]), [naoVai, setNaoVai] = useState<Set<string>>(new Set()), [noutro, setNoutro] = useState<Record<string, string>>({}), itens = useMemo(() => semContas(doArquivo, naoVai), [doArquivo, naoVai]), [existentes, setExistentes] = useState<Lancamento[]>([]), [destinos, setDestinos] = useState<Record<string, Destino>>({}), [tipos, setTipos] = useState<Record<string, 'receita' | 'despesa'>>({}), [fora, setFora] = useState<Set<string>>(new Set());
-  const [compartilhado, setCompartilhado] = useState(true), [completar, setCompletar] = useState(true), [repetirFixas, setRepetirFixas] = useState(true), [aba, setAba] = useState<'duvidas' | 'todos'>('duvidas'), [erro, setErro] = useState<unknown>(null), [sobre, setSobre] = useState(false), [feito, setFeito] = useState(0), [resultado, setResultado] = useState<{ criados: number; repetidos: number; id: string } | null>(null), [desfazer, setDesfazer] = useState<Importacao | null>(null), [ocupado, setOcupado] = useState(false);
+  // O espaço escolhido no primeiro passo recebe tudo: contas novas, lançamentos e fixas.
+  const [alvo, setAlvo] = useState(ondeCriar?.id ?? ''), todas = tudo.filter((c) => c.espaco_id === alvo), contas = todas.filter((c) => !c.arquivada && c.tipo !== 'cartao');
+  const [completar, setCompletar] = useState(true), [repetirFixas, setRepetirFixas] = useState(true), [aba, setAba] = useState<'duvidas' | 'todos'>('duvidas'), [erro, setErro] = useState<unknown>(null), [sobre, setSobre] = useState(false), [feito, setFeito] = useState(0), [resultado, setResultado] = useState<{ criados: number; repetidos: number; id: string } | null>(null), [desfazer, setDesfazer] = useState<Importacao | null>(null), [ocupado, setOcupado] = useState(false);
 
   async function ler(arquivos: File[]) {
     setErro(null);
@@ -39,10 +42,10 @@ export function Importar() {
       const { extrato, despesas, tipadas } = juntarArquivos(await Promise.all(csv.map((a) => a.text())), csv.map((a) => a.name)), lidos = marcar(combinar(extrato, despesas, tipadas).filter((i) => i.valor !== 0));
       if (!lidos.length) throw new Error('Nenhum lançamento encontrado nesses arquivos.');
       // Procura pelas duas datas: a mesma fatura pode ter sido lançada em outro dia, fora do período deste arquivo.
-      const buscar = (por: 'lancado_em' | 'caixa_em', datas: string[]) => { datas.sort(); return s.lancamentos(espaco.id, { de: datas[0]!, ate: datas.at(-1)!, por }); };
+      const buscar = (por: 'lancado_em' | 'caixa_em', datas: string[]) => { datas.sort(); return s.lancamentos([alvo], { de: datas[0]!, ate: datas.at(-1)!, por }); };
       const ls = [...new Map((await Promise.all([buscar('lancado_em', lidos.map((i) => i.lancado_em)), buscar('caixa_em', lidos.map((i) => i.efetivado_em ?? i.vence_em))])).flat().map((l) => [l.id, l])).values()];
       // A conta da pessoa que está em outro espaço não deve ser criada de novo aqui. A de outra pessoa, com o mesmo nome, é outra conta.
-      const deFora = (await Promise.all(espacos.filter((e) => e.id !== espaco.id).map(async (e) => (await s.listar('contas', e.id)).filter((c) => c.dono_id === ctx.pessoaId).map((c) => ({ c, espaco: e.nome }))))).flat();
+      const deFora = tudo.filter((c) => c.espaco_id !== alvo && donoDe(c.espaco_id) === pessoa.id).map((c) => ({ c, espaco: nomeDe(c.espaco_id) }));
       const contasDoArquivo = [...new Set(lidos.flatMap((i) => [i.conta, ...(i.conta_destino ? [i.conta_destino] : [])]))];
       setNomes(csv.map((a) => a.name)); setDoArquivo(lidos); setExistentes(ls); setTipos({}); setFora(new Set());
       setDestinos(Object.fromEntries(contasDoArquivo.map((n) => { const c = acharConta(n, contas); return [n, c ? { id: c.id } : { nova: tipoProvavel(n), saldoHoje: null }]; })));
@@ -71,8 +74,8 @@ export function Importar() {
     setErro(null); setPasso('gravando'); setFeito(0);
     const importacaoId = novoId();
     try {
-      const p = montar([...vao.map(pronto), ...extras], { arquivo: doArquivo.map(pronto), espacoId: espaco.id, outrosEspacos: espacos.filter((e) => e.id !== espaco.id).map((e) => e.id), ctx, importacaoId, existentes, contas: todas, categorias: categorias.lista, series: series.lista, destinos, compartilhado, repetirFixas });
-      const registro: Importacao = { id: importacaoId, espaco_id: espaco.id, dono_id: ctx.pessoaId, arquivo: nomes.join(', ').slice(0, 200), criados: 0, repetidos, situacao: 'em_andamento' }, base = [criar('importacoes', registro), ...p.contas.map((c) => criar('contas', c)), ...p.categorias.map((c) => criar('categorias', c)), ...p.series.map((x) => criar('series', x))];
+      const p = montar([...vao.map(pronto), ...extras], { arquivo: doArquivo.map(pronto), espacoId: alvo, familia, outrosEspacos: espacos.filter((e) => e.id !== alvo && podeMexer(e.id)).map((e) => e.id), ctx, importacaoId, existentes, contas: todas, categorias: categorias.lista, series: series.tudo, destinos, repetirFixas });
+      const registro: Importacao = { id: importacaoId, espaco_id: alvo, dono_id: ctx.pessoaId, arquivo: nomes.join(', ').slice(0, 200), criados: 0, repetidos, situacao: 'em_andamento' }, base = [criar('importacoes', registro), ...p.contas.map((c) => criar('contas', c)), ...p.categorias.map((c) => criar('categorias', c)), ...p.series.map((x) => criar('series', x))];
       for (let i = 0; i < base.length; i += POR_GRAVACAO) await gravar(base.slice(i, i + POR_GRAVACAO));
       const lotes = emLotes(p.grupos, POR_GRAVACAO), total = p.grupos.flat().length;
       let n = 0;
@@ -112,6 +115,7 @@ export function Importar() {
       <Erro erro={erro} />
       {passo === 'arquivos' && <>
         <Cartao>
+          <div className="mb-4"><EscolherEspaco oque="o que vier do arquivo" valor={alvo} mudar={setAlvo} /></div>
           <button type="button" onClick={() => entrada.current?.click()} onDragOver={(e) => { e.preventDefault(); setSobre(true); }} onDragLeave={() => setSobre(false)} onDrop={soltar} className={cx('flex flex-col items-center gap-3 rounded-3xl border-2 border-dashed px-6 py-10 text-center transition-colors', sobre ? 'border-azul bg-azul-leve' : 'border-linha hover:border-azul hover:bg-manso')}>
             <span className="grid size-14 place-items-center rounded-full bg-azul-leve text-azul-forte"><Icone nome="upload" className="size-7" /></span><strong className="text-lg font-semibold">Escolher arquivos CSV</strong><span className="text-pretty text-fraco max-md:hidden">ou solte aqui. Pode enviar vários meses de uma vez.</span><span className="text-fraco md:hidden">Pode enviar vários meses de uma vez.</span>
           </button>
@@ -134,12 +138,11 @@ export function Importar() {
                   <Escolha rotulo="Usar" valor={nao ? NAO : 'id' in d ? d.id : null} mudar={(id) => { setNaoVai((x) => { const y = new Set(x); if (id === NAO) y.add(nome); else y.delete(nome); return y; }); if (id !== NAO) setDestinos((x) => ({ ...x, [nome]: id ? { id } : { nova: tipoProvavel(nome), saldoHoje: null } })); }} opcoes={[...contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone })), { id: NAO, nome: 'Não importar', cor: '#8a94a6' }]} semNada="Criar conta nova" vazio="Criar conta nova" />
                   {nova && <Escolha simples rotulo="Tipo" valor={d.nova} mudar={(t) => setDestinos((x) => ({ ...x, [nome]: { ...d, nova: t as TipoConta } }))} opcoes={TIPOS_CONTA.filter((t) => t !== 'cartao').map((t) => ({ id: t, nome: NOMES_CONTA[t] }))} />}
                 </div>
-                {nao && noutro[nome] && <p className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="info" className="size-5 shrink-0" /><span>Esta conta está no espaço {noutro[nome]}. Para importar o que é dela, abra esse espaço e envie o mesmo arquivo.</span></p>}
+                {nao && noutro[nome] && <p className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="info" className="size-5 shrink-0" /><span>Esta conta está no espaço {noutro[nome]}. Para importar o que é dela, volte, escolha esse espaço e envie o mesmo arquivo.</span></p>}
                 {nova && <Dinheiro rotulo="Quanto há nela hoje" valor={d.saldoHoje ?? 0} mudar={(v) => setDestinos((x) => ({ ...x, [nome]: { ...d, saldoHoje: v } }))} negativo dica={d.saldoHoje === null ? 'Sem preencher, o saldo será só a soma do que for importado.' : 'O saldo de hoje vai ficar igual a este valor.'} />}
               </li>
             );
           })}</ul>
-          {Object.entries(destinos).some(([n, d]) => 'nova' in d && !naoVai.has(n)) && <div className="pt-3"><QuemVe oque="as contas novas" compartilhado={compartilhado} mudar={setCompartilhado} /></div>}
         </Cartao>
         <div className="flex justify-between gap-2"><Botao variante="texto" onClick={() => setPasso('arquivos')}>Voltar</Botao><Botao disabled={!itens.length} onClick={() => { setPasso('conferir'); setAba('duvidas'); scrollTo(0, 0); }}>Continuar</Botao></div>
       </>}

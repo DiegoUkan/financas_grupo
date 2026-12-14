@@ -13,6 +13,7 @@ import { dividir, montarLancamento, montarPagamentoFatura, montarParcelas, monta
 import { ponta, saldosDoExtrato, tituloDoDia, transferencias } from '../dominio/extrato.ts';
 import { diaNoMes, diasEntre, fimDoMes, hoje, mesesEntre, nomeDoDia, somarDias, somarMeses } from '../dominio/mes.ts';
 import { moverConta } from '../dominio/mover.ts';
+import { juntarPorNome, marcarExternas, nomeDaVisao, oQueImpede, padraoDe, semOEspaco, tipoDe } from '../dominio/visao.ts';
 import { gastoDoOrcamento, porDia, porRecorrencia, ranking, totalDo } from '../dominio/resumo.ts';
 import { limiteUsado, saldoDaConta, saldoGeral, somar } from '../dominio/saldo.ts';
 import { agrupar, escreverFiltro, filtrar, filtroDoMes, lerFiltro, paraCsv, saldoPorDia } from '../dominio/relatorio.ts';
@@ -37,11 +38,12 @@ test('datas: vira o ano, acerta o último dia e não escorrega no fuso', () => {
   assert.deepEqual([nomeDoDia('2026-12-09', '2026-12-10'), nomeDoDia('2026-12-11', '2026-12-10')], ['Ontem', 'Amanhã']);
 });
 
-test('lançamento: sinal, dono e visibilidade seguem a conta', () => {
+test('lançamento: sinal e espaço seguem a conta, e editar não troca de quem é', () => {
   assert.deepEqual([lanc({}).valor, lanc({ tipo: 'receita' }).valor], [-500, 500]);
-  const particular = conta({ id: 'c2', compartilhado: false, dono_id: 'bia' }), original = lanc({});
-  const movido = montarLancamento(rascunho(), particular, { ...ctx, pessoaId: 'bia' }, original);
-  assert.deepEqual([movido.id, movido.dono_id, movido.compartilhado, movido.criado_por], [original.id, 'bia', false, 'ana']);
+  const daBia = conta({ id: 'c2', espaco_id: 'e2', dono_id: 'bia' }), original = lanc({});
+  const movido = montarLancamento(rascunho(), daBia, { ...ctx, pessoaId: 'bia' }, original);
+  assert.deepEqual([movido.id, movido.espaco_id, movido.dono_id, movido.compartilhado, movido.criado_por], [original.id, 'e2', 'ana', true, 'ana']);
+  assert.equal(montarLancamento(rascunho(), daBia, { ...ctx, pessoaId: 'bia' }).dono_id, 'bia'); // novo: de quem lançou
   assert.equal(montarLancamento(rascunho(), conta(), { ...ctx, pessoaId: 'bia' }, original).dono_id, 'ana'); // editar não troca quem criou
   for (const ruim of [{ valor: 0 }, { valor: -1 }, { valor: 1.5 }, { descricao: '  ' }]) assert.throws(() => lanc(ruim));
 });
@@ -100,8 +102,14 @@ test('parcelas: não perdem centavo, andam uma fatura por vez e podem começar n
 });
 
 test('transferência: sai de uma, entra na outra, sem mudar o total', () => {
-  const [a, b] = montarTransferencia({ descricao: '', valor: 700, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: '2026-12-05' }, conta(), conta({ id: 'c2', compartilhado: false }), ctx);
-  assert.deepEqual([a.valor, b.valor, a.grupo_id === b.grupo_id, a.compartilhado, b.compartilhado, a.descricao], [-700, 700, true, true, false, 'Transferência']);
+  const cats = { categoria_saida: 'pro', categoria_entrada: 'sal' }, r = { descricao: '', valor: 700, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: '2026-12-05', ...cats };
+  const [a, b] = montarTransferencia(r, conta(), conta({ id: 'c2', espaco_id: 'e2' }), ctx);
+  assert.deepEqual([a.valor, b.valor, a.grupo_id === b.grupo_id, a.espaco_id, b.espaco_id, a.descricao], [-700, 700, true, 'e1', 'e2', 'Transferência']);
+  // Entre espaços cada lado tem a sua categoria; no mesmo espaço, nenhuma.
+  assert.deepEqual([a.categoria_id, b.categoria_id], ['pro', 'sal']);
+  assert.deepEqual(montarTransferencia(r, conta(), conta({ id: 'c2' }), ctx).map((l) => l.categoria_id), [null, null]);
+  // Só conta como gasto ou ganho quando o outro lado não está na visão.
+  assert.deepEqual([marcarExternas([a, b]).map(tipoDe), marcarExternas([a]).map(tipoDe), marcarExternas([b]).map(tipoDe)], [['transferencia', 'transferencia'], ['despesa'], ['receita']]);
   assert.equal(totalDo([a, b], 'despesa') + totalDo([a, b], 'receita'), 0);
   assert.throws(() => montarTransferencia({ descricao: '', valor: 700, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: null }, conta(), conta(), ctx));
 });
@@ -119,22 +127,54 @@ test('fixas: dia 31 se ajusta, não gera em dobro e respeita o fim', () => {
 });
 
 test('ranking, recorrência e orçamento somam pela categoria principal', () => {
-  const cat = (id: string, pai_id: string | null = null): Categoria => ({ id, pai_id, espaco_id: 'e1', nome: id, tipo: 'despesa', cor: '#123456', icone: null, arquivada: false });
+  const cat = (id: string, pai_id: string | null = null): Categoria => ({ id, pai_id, espaco_id: 'e1', nome: id, tipo: 'despesa', cor: '#123456', icone: null, arquivada: false, espacos: [], conferir: false });
   const cats = [cat('casa'), cat('luz', 'casa'), cat('lazer')];
   const ls = [lanc({ valor: 100, categoria_id: 'casa' }), lanc({ valor: 200, categoria_id: 'luz' }), lanc({ valor: 100, categoria_id: 'lazer' }), { ...lanc({ valor: 50, categoria_id: 'lazer' }), valor: 50 }, lanc({ valor: 50 }), lanc({ tipo: 'receita', valor: 900 })];
   assert.deepEqual(ranking(ls, cats, 'despesa').map((f) => [f.id, f.total]), [['casa', 300], ['lazer', 50], ['sem-categoria', 50]]);
   assert.deepEqual(ranking(ls, cats, 'despesa', 'casa').map((f) => [f.id, f.total]), [['luz', 200], ['casa', 100]]);
   assert.deepEqual(porRecorrencia([...ls, { ...lanc({ valor: 10 }), serie_id: 's' }, { ...lanc({ valor: 20 }), serie_id: 's', parcelas: 2 }], 'despesa'), { fixa: 10, parcelada: 20, variavel: 400 });
   assert.equal(porDia(ls, 'despesa', '2026-12')[4], 400);
-  const orc = { id: 'o', espaco_id: 'e1', dono_id: 'ana', compartilhado: true, nome: 'Casa', categoria_ids: ['casa'], valor: 1000, base: 'caixa' as const, mes_inicio: '2026-01', mes_fim: null };
-  const particular = { ...lanc({ valor: 70, categoria_id: 'luz' }), compartilhado: false }, pendente = lanc({ valor: 30, categoria_id: 'luz', efetivado_em: null });
-  assert.deepEqual(gastoDoOrcamento(orc, [...ls, particular, pendente], cats, '2026-12'), { pago: 300, previsto: 330 });
+  const orc = { id: 'o', espaco_id: 'e1', dono_id: 'ana', compartilhado: true, nome: 'Casa', categoria_ids: ['casa'], valor: 1000, base: 'caixa' as const, mes_inicio: '2026-01', mes_fim: null, espacos: [] };
+  const deOutro = { ...lanc({ valor: 70, categoria_id: 'luz' }), espaco_id: 'e2' }, pendente = lanc({ valor: 30, categoria_id: 'luz', efetivado_em: null });
+  assert.deepEqual(gastoDoOrcamento(orc, [...ls, deOutro, pendente], cats, '2026-12'), { pago: 300, previsto: 330, porEspaco: new Map([['e1', 300]]) });
+  // O conjunto soma os espaços dele e separa o que saiu de cada um.
+  const junto = { ...orc, espaco_id: 'fam', espacos: ['e1', 'e2'] };
+  assert.deepEqual(gastoDoOrcamento(junto, [...ls, deOutro, pendente], cats, '2026-12'), { pago: 370, previsto: 400, porEspaco: new Map([['e1', 300], ['e2', 70]]) });
 });
 
-test('permissões: particular só para o dono, e nunca aberto a todos', () => {
-  assert.ok(permissoesDaLinha(conta()).every((p) => p.includes('team:e1')));
-  assert.ok(permissoesDaLinha(conta({ compartilhado: false })).every((p) => p.includes('user:ana') && !p.includes('team')));
-  assert.ok(permissoesDaLinha({ espaco_id: 'e1' }).every((p) => p.includes('team:e1'))); // categoria
+test('permissões: quem é do espaço vê, só quem pode mexer muda, e nunca aberto a todos', () => {
+  const p = permissoesDaLinha(conta());
+  assert.deepEqual(p, ['read("team:e1")', 'update("team:e1/mexer")', 'delete("team:e1/mexer")']);
+  assert.ok(permissoesDaLinha({ espaco_id: 'fam' }).every((x) => x.includes('team:fam'))); // categoria da família
+  assert.ok(!p.some((x) => /any|users/.test(x)));
+});
+
+test('visão: abre nos espaços da pessoa, o padrão salvo vale enquanto existir, e soma pelo nome', () => {
+  const e = (id: string, dono: string) => ({ id, nome: id, familia: 'fam', dono, nivel: 'dono' as const }), todos = [e('casa', 'ana'), e('empresa', 'ana'), e('dele', 'bia')];
+  assert.deepEqual(padraoDe({ id: 'ana', visao: [] }, todos), ['casa', 'empresa']);
+  assert.deepEqual(padraoDe({ id: 'ana', visao: ['casa', 'dele', 'apagado'] }, todos), ['casa', 'dele']);
+  assert.deepEqual(padraoDe({ id: 'ana', visao: ['apagado'] }, todos), ['casa', 'empresa']);
+  assert.deepEqual(padraoDe({ id: 'novo', visao: [] }, todos), ['casa', 'empresa', 'dele']);
+  assert.deepEqual([nomeDaVisao(todos.slice(0, 1), todos), nomeDaVisao(todos.slice(0, 2), todos), nomeDaVisao(todos, todos)], ['casa', 'casa + empresa', 'Todos os espaços']);
+  assert.deepEqual(juntarPorNome([{ nome: 'Alimentação' }, { nome: 'alimentacao ' }, { nome: 'Lazer' }]).map((g) => g.length), [2, 1]);
+});
+
+test('excluir espaço: só vazio, e a família deixa de apontar para ele', async () => {
+  assert.deepEqual([oQueImpede({}), oQueImpede({ contas: 1 }), oQueImpede({ contas: 3, lancamentos: 120, faturas: 2 }), oQueImpede({ importacoes: 1 })], ['', '1 conta ou cartão', '3 contas e cartões e 120 lançamentos', 'registros antigos']);
+  const c = (id: string, espacos: string[]): Categoria => ({ id, espaco_id: 'fam', nome: id, tipo: 'despesa', pai_id: null, cor: '#000000', icone: null, arquivada: false, espacos, conferir: false });
+  const o = (id: string, espacos: string[]) => ({ id, espaco_id: 'fam', dono_id: 'ana', compartilhado: true, nome: id, categoria_ids: [], valor: 1, base: 'caixa' as const, mes_inicio: '2026-01', mes_fim: null, espacos });
+  const ops = semOEspaco('x', [c('todas', []), c('duas', ['x', 'y']), c('so', ['x'])], [o('tres', ['x', 'y', 'z']), o('dois', ['x', 'y']), o('um', ['x'])]);
+  assert.deepEqual(ops.map((p) => (p.acao === 'excluir' ? [p.id, 'excluir'] : [p.linha.id, p.linha.espaco_id, (p.linha as { espacos: string[] }).espacos, (p.linha as { arquivada?: boolean }).arquivada])), [
+    ['duas', 'fam', ['y'], false], ['so', 'fam', [], true], ['tres', 'fam', ['y', 'z'], undefined], ['dois', 'y', [], undefined], ['um', 'excluir'],
+  ]);
+  const mapa = { familia: 'fam', gente: [], espacos: [{ id: 'e1', nome: 'Casa', familia: 'fam', dono: 'ana', nivel: 'dono' as const }, { id: 'vazio', nome: 'Vazio', familia: 'fam', dono: 'ana', nivel: 'dono' as const }, { id: 'dele', nome: 'Dele', familia: 'fam', dono: 'bia', nivel: 'mexer' as const }] };
+  const s = criarSimulado(memoria(), { mapa, categorias: [c('so', ['vazio'])] }); await s.entrar('a@exemplo.test', 'x');
+  await s.gravar([criar('contas', conta())]);
+  await assert.rejects(s.excluirEspaco('e1', 'fam'), /ainda tem 1 conta ou cartão/);
+  await assert.rejects(s.excluirEspaco('dele', 'fam'), /Só quem criou/);
+  assert.deepEqual(await s.oQueTem('vazio'), {});
+  await s.excluirEspaco('vazio', 'fam');
+  assert.deepEqual([(await s.mapa('ana')).espacos.map((e) => e.id), (await s.listar('categorias', ['fam']))[0]!.arquivada], [['e1', 'dele'], true]);
 });
 
 test('bancos: acha pelo nome, com ou sem acento', () => {
@@ -160,20 +200,23 @@ test('o que o app grava cabe nas colunas do banco', () => {
   assert.ok(CATEGORIAS_SUGERIDAS.reduce((s, c) => s + 1 + c.filhas.length, 0) <= 100, 'as categorias sugeridas precisam caber em uma gravação');
 });
 
-test('demonstração: grava tudo ou nada, repete sem duplicar e esconde conta particular', async () => {
-  const m = new Map<string, string>(), s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } });
+test('demonstração: grava tudo ou nada, repete sem duplicar e não grava onde só pode ver', async () => {
+  const m = new Map<string, string>(), mapa = { familia: 'fam', gente: [], espacos: [{ id: 'e1', nome: 'Casa', familia: 'fam', dono: 'ana', nivel: 'dono' as const }, { id: 'e2', nome: 'Dele', familia: 'fam', dono: 'bia', nivel: 'ver' as const }] };
+  const s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }, { mapa });
   await s.entrar('a@exemplo.test', 'x');
-  await s.gravar([criar('contas', conta()), criar('contas', conta({ id: 'c2', compartilhado: false, dono_id: 'outra' }))]);
-  assert.deepEqual((await s.listar('contas', 'e1')).map((c) => c.id), ['c1']);
+  await s.gravar([criar('contas', conta())]);
+  await assert.rejects(s.gravar([criar('contas', conta({ id: 'c2', espaco_id: 'e2' }))]), /permissão/);
+  assert.deepEqual((await s.listar('contas', ['e1', 'e2'])).map((c) => c.id), ['c1']);
   const l = lanc({ efetivado_em: null, vence_em: '2026-10-11' }), dezembro = { de: '2026-12-01', ate: '2026-12-31' };
   await s.gravar([criar('lancamentos', l), criar('lancamentos', lanc({}))]);
   await s.gravar([criar('lancamentos', l)]);
-  assert.equal((await s.pendentes('e1', '2026-12-31')).length, 1);
-  assert.equal((await s.lancamentos('e1', dezembro)).length, 1);
+  assert.equal((await s.pendentes(['e1'], '2026-12-31')).length, 1);
+  assert.equal((await s.lancamentos(['e1'], dezembro)).length, 1);
+  assert.equal((await s.lancamentos(['e2'], dezembro)).length, 0);
   await assert.rejects(s.gravar([excluir('lancamentos', l.id), atualizar('lancamentos', lanc({}))]));
-  assert.equal((await s.pendentes('e1', '2026-12-31')).length, 1); // nada foi gravado pela metade
+  assert.equal((await s.pendentes(['e1'], '2026-12-31')).length, 1); // nada foi gravado pela metade
   await s.gravar([excluir('lancamentos', l.id)]);
-  assert.equal((await s.pendentes('e1', '2026-12-31')).length, 0);
+  assert.equal((await s.pendentes(['e1'], '2026-12-31')).length, 0);
 });
 
 test('editar este e os próximos: leva valor, conta e dia, e não mexe no que já foi pago', () => {
@@ -195,13 +238,14 @@ test('tela otimista: o que se vê na hora é igual ao que o servidor responde, e
   assert.deepEqual(ids(aplicar(['l', 'e1', 'periodo', '2026-12-01', '2026-12-31', 'caixa_em'], antes, ops, antigos)), [c.id]);
   assert.deepEqual(ids(aplicar(['l', 'e1', 'pendentes', '2027-01-31'], [b], ops, antigos)), [b.id]);
   assert.equal(aplicar(['l', 'outro', 'somas', mes], 'igual', [criar('lancamentos', c)], antigos), 'igual'); // outro espaço não muda
+  assert.deepEqual(ids(aplicar(['l', 'e0,e1', 'periodo', '2026-12-01', '2026-12-31', 'caixa_em'], antes, ops, antigos)), [c.id]); // vários espaços somados
   const volta = inverso(ops, (_, id) => antigos.get(id))!, agora = new Map(depois.map((l) => [l.id, l]));
   assert.deepEqual(ids(aplicar(['l', 'e1', 'periodo', '2026-12-01', '2026-12-31', 'caixa_em'], [c], volta, agora)), ids(antes));
   assert.equal(inverso([excluir('lancamentos', 'x')], () => undefined), null);
 });
 
 test('relatório: filtros, grupos, endereço e planilha', () => {
-  const cats: Categoria[] = [{ id: 'ali', nome: 'Alimentação', pai_id: null }, { id: 'mer', nome: 'Mercado', pai_id: 'ali' }].map((c) => ({ espaco_id: 'e1', tipo: 'despesa', cor: '#7e57c2', icone: null, arquivada: false, ...c }));
+  const cats: Categoria[] = [{ id: 'ali', nome: 'Alimentação', pai_id: null }, { id: 'mer', nome: 'Mercado', pai_id: 'ali' }].map((c) => ({ espaco_id: 'e1', tipo: 'despesa', cor: '#7e57c2', icone: null, arquivada: false, espacos: [], conferir: false, ...c }));
   const ls = [lanc({ categoria_id: 'mer', valor: 3000, descricao: 'Feira' }), lanc({ categoria_id: 'ali', valor: 1000 }), lanc({ valor: 500, efetivado_em: null }), lanc({ tipo: 'receita', valor: 9000 }), ...montarTransferencia({ descricao: 'T', valor: 700, lancado_em: '2026-12-05', vence_em: '2026-12-05', efetivado_em: '2026-12-05' }, conta(), conta({ id: 'c2' }), ctx)];
   const f = filtroDoMes('2026-12'), total = (m: Partial<typeof f>) => filtrar(ls, { ...f, ...m }, cats).reduce((t, l) => t + l.valor, 0);
   assert.deepEqual([total({}), total({ categorias: ['ali'] }), total({ categorias: ['mer'] }), total({ categorias: ['sem-categoria'] }), total({ situacao: 'pendentes' }), total({ tipo: 'todos' }), total({ texto: 'FEÍRA' }), total({ de: '2027-01-01', ate: '2027-01-31' })], [-4500, -4000, -3000, -500, -500, 4500, -3000, 0]);
@@ -241,27 +285,26 @@ test('extrato: saldo no fim de cada dia conta o pendente, e o título do dia diz
 
 const memoria = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } }; };
 
-test('mover conta: leva histórico, fixas e categorias, e pode continuar se parar no meio', async () => {
-  const dados = exemplo('2026-12-10'), s = criarSimulado(memoria(), { ...dados, sessao: { id: 'ana', nome: 'Ana', email: '' }, espacos: [{ id: 'familia', nome: 'Família' }, { id: 'loja', nome: 'Loja' }] });
-  const c = dados.contas.find((x) => x.id === 'itau')!, lado = async (e: string) => ({ contas: await s.listar('contas', e), categorias: await s.listar('categorias', e) });
-  await s.gravar([criar('categorias', { id: 'mor', espaco_id: 'loja', nome: 'MORADIA', tipo: 'despesa', pai_id: null, cor: '#000000', icone: null, arquivada: false })]);
-  const plano = async () => moverConta(c, { id: 'loja', ...(await lado('loja')) }, { ...(await lado('familia')), series: await s.listar('series', 'familia'), faturas: await s.listar('faturas', 'familia'), metas: await s.listar('metas', 'familia'), lancamentos: await s.ligados('conta_id', c.id) }, novoId);
-  const antes = await s.ligados('conta_id', c.id), fixas = (await s.listar('series', 'familia')).filter((x) => x.conta_id === c.id).length, p = await plano();
-  assert.equal(p.impedimento, null); assert.deepEqual([p.lancamentos, p.ops.at(-1)!.tabela], [antes.length, 'contas']); assert.ok(antes.length > 5 && fixas > 0);
-  // Parou depois das categorias e de parte dos lançamentos: mover de novo termina, sem criar categoria em dobro.
-  const meio = p.categorias.length + 3; await s.gravar(p.ops.slice(0, meio));
-  const q = await plano(); assert.deepEqual([q.lancamentos, q.categorias.length], [antes.length - 3, 0]); await s.gravar(q.ops);
-  const la = await lado('loja'), ls = await s.ligados('conta_id', c.id), nomes = (cs: Categoria[]) => new Map(cs.map((x) => [x.id, x.nome.toLowerCase()])), [de, para] = [nomes(dados.categorias), nomes(la.categorias)];
-  assert.deepEqual([la.contas.map((x) => x.id), (await lado('familia')).contas.some((x) => x.id === c.id)], [['itau'], false]);
+test('mover conta: leva histórico e fixas, usa as categorias da família e pode continuar se parar no meio', async () => {
+  const dados = exemplo('2026-12-10'), mapa = { familia: 'fam', gente: [], espacos: [{ id: 'casa', nome: 'Casa', familia: 'fam', dono: 'ana', nivel: 'dono' as const }, { id: 'loja', nome: 'Loja', familia: 'fam', dono: 'ana', nivel: 'dono' as const }] };
+  const s = criarSimulado(memoria(), { ...dados, sessao: { id: 'ana', nome: 'Ana', email: '', visao: [] }, mapa });
+  const c = dados.contas.find((x) => x.id === 'itau')!, lado = async (e: string) => ({ contas: await s.listar('contas', [e]), categorias: await s.listar('categorias', ['fam', e]) });
+  const plano = async () => moverConta(c, { id: 'loja', ...(await lado('loja')) }, { ...(await lado('casa')), series: await s.listar('series', ['casa']), faturas: await s.listar('faturas', ['casa']), metas: await s.listar('metas', ['casa']), lancamentos: await s.ligados('conta_id', c.id) }, novoId, true);
+  const antes = await s.ligados('conta_id', c.id), fixas = (await s.listar('series', ['casa'])).filter((x) => x.conta_id === c.id).length, p = await plano();
+  assert.equal(p.impedimento, null); assert.deepEqual([p.lancamentos, p.categorias.length, p.ops.at(-1)!.tabela], [antes.length, 0, 'contas']); assert.ok(antes.length > 5 && fixas > 0);
+  // Parou depois de parte dos lançamentos: mover de novo termina.
+  await s.gravar(p.ops.slice(0, 3));
+  const q = await plano(); assert.equal(q.lancamentos, antes.length - 3); await s.gravar(q.ops);
+  const la = await lado('loja'), ls = await s.ligados('conta_id', c.id);
+  assert.deepEqual([la.contas.map((x) => x.id), (await lado('casa')).contas.some((x) => x.id === c.id)], [['itau'], false]);
   assert.deepEqual([ls.length, ls.every((l) => l.espaco_id === 'loja'), ls.reduce((t, l) => t + l.valor, 0)], [antes.length, true, antes.reduce((t, l) => t + l.valor, 0)]);
-  for (const l of antes) assert.equal(para.get(ls.find((x) => x.id === l.id)!.categoria_id ?? ''), de.get(l.categoria_id ?? ''), l.descricao);
-  assert.equal(la.categorias.filter((x) => x.nome.toLowerCase() === 'moradia').length, 1, 'usa a que já existe');
-  assert.equal((await s.listar('series', 'loja')).length, fixas);
+  for (const l of antes) assert.equal(ls.find((x) => x.id === l.id)!.categoria_id, l.categoria_id, l.descricao);
+  assert.equal((await s.listar('series', ['loja'])).length, fixas);
 });
 
-test('mover conta: transferência fixa impede, cartão que fica perde a conta de pagamento', () => {
+test('mover conta: transferência fixa entre espaços continua, cartão que fica perde a conta de pagamento', () => {
   const d = exemplo('2026-12-10'), mover = (id: string) => moverConta(d.contas.find((c) => c.id === id)!, { id: 'loja', contas: [], categorias: [] }, d, novoId, false);
-  assert.match(mover('reserva').impedimento!, /Guardar na reserva.*Nubank/);
+  assert.equal(mover('reserva').impedimento, null);
   const cartao = d.contas.find((c) => c.tipo === 'cartao' && c.conta_pagamento_id === 'itau')!, p = mover('itau'), contas = p.ops.filter((o) => o.tabela === 'contas').map((o) => (o as { linha: Conta }).linha);
-  assert.deepEqual(contas.map((c) => [c.id, c.espaco_id, c.conta_pagamento_id, c.no_total]), [[cartao.id, 'familia', null, true], ['itau', 'loja', null, false]]);
+  assert.deepEqual(contas.map((c) => [c.id, c.espaco_id, c.conta_pagamento_id, c.no_total]), [[cartao.id, 'casa', null, true], ['itau', 'loja', null, false]]);
 });

@@ -49,8 +49,8 @@ export type Contexto = { pessoaId: string; novoId: () => string; faturas?: Fatur
 export class ErroDePreenchimento extends Error {}
 const exigir = (ok: unknown, texto: string) => { if (!ok) throw new ErroDePreenchimento(texto); };
 
-/** Em conta só de uma pessoa, o lançamento é dela. Na compartilhada, fica com quem criou. */
-const visibilidade = (c: Conta, pessoaId: string): Visibilidade => ({ espaco_id: c.espaco_id, compartilhado: c.compartilhado, dono_id: c.compartilhado ? pessoaId : c.dono_id });
+/** O lançamento fica no espaço da conta, e quem o vê é quem participa do espaço. */
+const visibilidade = (c: Conta, pessoaId: string): Visibilidade => ({ espaco_id: c.espaco_id, compartilhado: true, dono_id: pessoaId });
 
 export function novoLancamento(c: Conta, ctx: Contexto, x: Partial<Lancamento> & Pick<Lancamento, 'tipo' | 'descricao' | 'valor' | 'lancado_em' | 'vence_em' | 'efetivado_em'>): Lancamento {
   exigir(x.descricao.trim(), 'Informe uma descrição.');
@@ -80,7 +80,7 @@ export function montarLancamento(r: Rascunho, c: Conta, ctx: Contexto, anterior?
   const { lancado_em: _l, vence_em: _v, efetivado_em: _e, fatura_mes: _f, estorno, valor, ...resto } = r;
   const novo = novoLancamento(c, ctx, { ...resto, ...datas, valor: r.tipo === 'despesa' && !estorno ? -valor : valor });
   if (!anterior) return novo;
-  return { ...anterior, ...novo, ...pegar(anterior, 'id', 'criado_por', 'grupo_id', 'grupo_tipo', 'serie_id', 'parcela', 'parcelas', 'origem', 'origem_chave', 'importacao_id'), dono_id: c.compartilhado ? anterior.dono_id : c.dono_id };
+  return { ...anterior, ...novo, ...pegar(anterior, 'id', 'criado_por', 'grupo_id', 'grupo_tipo', 'serie_id', 'parcela', 'parcelas', 'origem', 'origem_chave', 'importacao_id'), dono_id: anterior.dono_id };
 }
 const pegar = <T, K extends keyof T>(x: T, ...ks: K[]) => Object.fromEntries(ks.map((k) => [k, x[k]])) as Pick<T, K>;
 
@@ -108,7 +108,11 @@ export function montarParcelas(r: Rascunho, valores: number[], primeira: number,
   });
 }
 
-export type RascunhoTransferencia = { descricao: string; valor: number; lancado_em: string; vence_em: string; efetivado_em: string | null; observacoes?: string | null };
+/**
+ * Entre espaços diferentes, cada lado pode ter uma categoria (a CNPJ paga "Pró-labore", o pessoal recebe "Salário").
+ * Ela só conta como despesa ou receita quando o outro lado está fora da visão; com os dois lados à vista, é só dinheiro mudando de bolso.
+ */
+export type RascunhoTransferencia = { descricao: string; valor: number; lancado_em: string; vence_em: string; efetivado_em: string | null; observacoes?: string | null; categoria_saida?: string | null; categoria_entrada?: string | null };
 
 /** Duas linhas ligadas: sai de uma conta e entra na outra. */
 export function montarTransferencia(r: RascunhoTransferencia, de: Conta, para: Conta, ctx: Contexto, extra: Partial<Lancamento> = {}): [Lancamento, Lancamento] {
@@ -117,7 +121,9 @@ export function montarTransferencia(r: RascunhoTransferencia, de: Conta, para: C
   exigir(Number.isSafeInteger(r.valor) && r.valor > 0, 'Informe um valor maior que zero.');
   const grupo = { tipo: 'transferencia' as const, grupo_id: extra.grupo_id ?? ctx.novoId(), grupo_tipo: 'transferencia' as const };
   const base = { ...extra, lancado_em: r.lancado_em, vence_em: r.vence_em, efetivado_em: r.efetivado_em, descricao: r.descricao.trim() || 'Transferência', observacoes: r.observacoes ?? null, ...grupo };
-  return [novoLancamento(de, ctx, { ...base, valor: -r.valor }), novoLancamento(para, ctx, { ...base, valor: r.valor })];
+  // No mesmo espaço os dois lados sempre aparecem juntos: categoria ali não teria efeito.
+  const entre = de.espaco_id !== para.espaco_id;
+  return [novoLancamento(de, ctx, { ...base, valor: -r.valor, categoria_id: entre ? (r.categoria_saida ?? null) : null }), novoLancamento(para, ctx, { ...base, valor: r.valor, categoria_id: entre ? (r.categoria_entrada ?? null) : null })];
 }
 
 /** Sai da conta no dia do pagamento e abate a fatura do mês certo, mesmo paga antes ou depois. */

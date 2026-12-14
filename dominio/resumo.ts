@@ -1,10 +1,11 @@
 // Números que viram gráfico: ranking, recorrência, totais, orçamentos.
 import { diaNoMes } from './mes.ts';
 import type { Categoria, Lancamento, Orcamento } from './tipos.ts';
+import { tipoDe } from './visao.ts';
 
 export type Lado = 'despesa' | 'receita';
-/** Positivo no sentido do lado. Estorno de despesa abate a despesa. */
-export const noLado = (l: Lancamento, lado: Lado) => (l.tipo !== lado ? 0 : lado === 'despesa' ? -l.valor : l.valor);
+/** Positivo no sentido do lado. Estorno de despesa abate a despesa. Transferência de fora da visão, com categoria, conta como receita ou despesa. */
+export const noLado = (l: Lancamento, lado: Lado) => (tipoDe(l) !== lado ? 0 : lado === 'despesa' ? -l.valor : l.valor);
 export const totalDo = (ls: Lancamento[], lado: Lado) => ls.reduce((t, l) => t + noLado(l, lado), 0);
 
 export const SEM_CATEGORIA = 'sem-categoria';
@@ -46,18 +47,22 @@ export function porDia(ls: Lancamento[], lado: Lado, mes: string): number[] {
   return dias;
 }
 
+/** De onde o orçamento soma: o espaço dele, ou os espaços escolhidos no conjunto. */
+export const espacosDoOrcamento = (o: Pick<Orcamento, 'espaco_id' | 'espacos'>) => (o.espacos.length ? o.espacos : [o.espaco_id]);
 export const orcamentosDoMes = (os: Orcamento[], mes: string) => os.filter((o) => o.mes_inicio <= mes && (!o.mes_fim || o.mes_fim >= mes));
 
-/** Orçamento de uma categoria vale também para as subcategorias. Compartilhado só conta o que o espaço todo vê. */
-export function gastoDoOrcamento(o: Orcamento, ls: Lancamento[], categorias: Categoria[], mes: string): { pago: number; previsto: number } {
-  const alvo = new Set(o.categoria_ids), pai = new Map(categorias.map((c) => [c.id, c.pai_id]));
+/** Orçamento de uma categoria vale também para as subcategorias. O conjunto só soma os espaços dele. */
+/** `porEspaco`: o que já foi pago, separado pelo espaço de onde saiu (é o que mostra a parte de cada pessoa). */
+export function gastoDoOrcamento(o: Orcamento, ls: Lancamento[], categorias: Categoria[], mes: string): { pago: number; previsto: number; porEspaco: Map<string, number> } {
+  const alvo = new Set(o.categoria_ids), pai = new Map(categorias.map((c) => [c.id, c.pai_id])), de = espacosDoOrcamento(o);
   let pago = 0, previsto = 0;
+  const porEspaco = new Map<string, number>();
   for (const l of ls) {
-    if ((o.base === 'compra' ? l.mes_compra : l.mes_caixa) !== mes || (o.compartilhado && !l.compartilhado)) continue;
+    if ((o.base === 'compra' ? l.mes_compra : l.mes_caixa) !== mes || !de.includes(l.espaco_id)) continue;
     if (alvo.size && !(l.categoria_id && (alvo.has(l.categoria_id) || alvo.has(pai.get(l.categoria_id) ?? '')))) continue;
     const v = noLado(l, 'despesa');
     previsto += v;
-    if (l.efetivado_em) pago += v;
+    if (l.efetivado_em) { pago += v; porEspaco.set(l.espaco_id, (porEspaco.get(l.espaco_id) ?? 0) + v); }
   }
-  return { pago, previsto };
+  return { pago, previsto, porEspaco };
 }

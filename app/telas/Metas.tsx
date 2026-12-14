@@ -13,14 +13,17 @@ import { Icone, IconeCategoria } from '../ui/Icone.tsx';
 import { Confirmar, Janela } from '../ui/Janela.tsx';
 import { nomeDoIcone } from '../ui/nomes.ts';
 import { Botao, Cartao, cx, Erro, Etiqueta, Fichas, MenuMais, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
-import { Cores, QuemVe } from './Contas.tsx';
+import { Cores } from './Contas.tsx';
+import { DoEspaco, EscolherEspaco } from '../casca/Visao.tsx';
 
 const ICONES = ['flight', 'home', 'directions_car', 'savings', 'school', 'beach_access', 'celebration', 'computer', 'child_care', 'two_wheeler', 'diamond', 'local_hospital', 'handyman', 'pets'];
 
 function FormMeta({ meta, aoFechar }: { meta?: Meta; aoFechar: () => void }) {
-  const { espaco, pessoa } = useSessao(), { contas } = useContas(), gravar = useGravar(), metas = useLista('metas');
-  const [m, setM] = useState<Meta>(() => meta ?? { id: novoId(), espaco_id: espaco.id, dono_id: pessoa.id, compartilhado: true, nome: '', valor_alvo: 0, valor_inicial: 0, prazo: null, conta_id: null, concluida_em: null, cor: CORES[(metas.lista.length * 3 + 2) % CORES.length]!, icone: 'savings' });
+  const { ondeCriar, pessoa, familia, espacos } = useSessao(), { paraLancar } = useContas(), gravar = useGravar(), metas = useLista('metas');
+  const [m, setM] = useState<Meta>(() => meta ?? { id: novoId(), espaco_id: ondeCriar?.id ?? familia, dono_id: pessoa.id, compartilhado: true, nome: '', valor_alvo: 0, valor_inicial: 0, prazo: null, conta_id: null, concluida_em: null, cor: CORES[(metas.lista.length * 3 + 2) % CORES.length]!, icone: 'savings' });
   const [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), por = (x: Partial<Meta>) => setM((a) => ({ ...a, ...x }));
+  // No conjunto, o dinheiro pode ficar em qualquer conta da família; numa meta do espaço, só nas contas dele.
+  const conjunto = m.espaco_id === familia && !espacos.some((e) => e.id === familia), contas = paraLancar.filter((c) => c.tipo !== 'cartao' && (conjunto || c.espaco_id === m.espaco_id));
   const enviar = async () => {
     setTentou(true);
     if (!m.nome.trim() || m.valor_alvo <= 0) return;
@@ -35,7 +38,7 @@ function FormMeta({ meta, aoFechar }: { meta?: Meta; aoFechar: () => void }) {
       <Escolha rotulo="Onde o dinheiro fica (opcional)" valor={m.conta_id} mudar={(id) => por({ conta_id: id })} opcoes={contas.map((c) => ({ id: c.id, nome: c.nome, cor: c.cor, icone: c.icone }))} semNada="Não ligar a uma conta" vazio="Não ligar a uma conta" dica="Com uma conta ligada, guardar na meta pode virar uma transferência." />
       <Campo rotulo="Ícone">{() => <div role="radiogroup" aria-label="Ícone" className="flex flex-wrap gap-1">{ICONES.map((i) => <button key={i} type="button" role="radio" aria-checked={m.icone === i} aria-label={nomeDoIcone(i)} title={nomeDoIcone(i)} onClick={() => por({ icone: i })} className="grid size-11 place-items-center rounded-xl text-fraco hover:bg-manso aria-checked:bg-azul-botao aria-checked:text-white"><IconeCategoria nome={i} className="size-5.5" /></button>)}</div>}</Campo>
       <Cores valor={m.cor} mudar={(cor) => por({ cor })} />
-      <QuemVe oque="esta meta" compartilhado={m.compartilhado} mudar={(v) => por({ compartilhado: v })} pode={!meta || meta.dono_id === pessoa.id} />
+      {!meta && <EscolherEspaco oque="a meta" valor={m.espaco_id} mudar={(espaco_id) => por({ espaco_id, conta_id: null })} conjunto />}
       <Erro erro={erro} />
     </Janela>
   );
@@ -43,14 +46,16 @@ function FormMeta({ meta, aoFechar }: { meta?: Meta; aoFechar: () => void }) {
 
 /** Guardar ou tirar. Quando a meta tem conta, o dinheiro pode sair de outra conta na mesma gravação. */
 function Guardar({ meta, guardado, aoFechar }: { meta: Meta; guardado: number; aoFechar: () => void }) {
-  const { contas, porId } = useContas(), ctx = useContexto(), gravar = useGravar(), destino = meta.conta_id ? porId.get(meta.conta_id) : undefined;
+  const { paraLancar, porId } = useContas(), { donoDe } = useSessao(), contas = paraLancar.filter((c) => c.tipo !== 'cartao'), ctx = useContexto(), gravar = useGravar(), destino = meta.conta_id ? porId.get(meta.conta_id) : undefined;
   const [modo, setModo] = useState<'guardar' | 'tirar'>('guardar'), [valor, setValor] = useState(0), [dia, setDia] = useState(hoje()), [outra, setOutra] = useState<string | null>(null), [obs, setObs] = useState(''), [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false);
   const falha = valor <= 0 ? 'Informe o valor.' : modo === 'tirar' && valor > guardado ? `A meta tem ${reais(guardado)}.` : null;
   const enviar = async () => {
     setTentou(true);
     if (falha) return;
     setOcupado(true);
-    const v = modo === 'guardar' ? valor : -valor, total = guardado + v, { espaco_id, dono_id, compartilhado } = meta, conta = outra ? porId.get(outra) : undefined;
+    const v = modo === 'guardar' ? valor : -valor, total = guardado + v, { espaco_id, compartilhado } = meta, conta = outra ? porId.get(outra) : undefined;
+    // A parte é de quem é dono da conta de onde o dinheiro saiu; sem conta, de quem anotou.
+    const de = conta ?? destino, dono_id = de ? donoDe(de.espaco_id) : ctx.pessoaId;
     const d: Deposito = { id: novoId(), espaco_id, dono_id, compartilhado, meta_id: meta.id, valor: v, feito_em: dia, observacao: obs.trim() || null };
     const ops = [criar('metas_depositos', d)];
     if (destino && conta) { const [de, para]: [Conta, Conta] = modo === 'guardar' ? [conta, destino] : [destino, conta]; ops.push(...montarTransferencia({ descricao: `Meta: ${meta.nome}`, valor, lancado_em: dia, vence_em: dia, efetivado_em: dia }, de, para, ctx).map((l) => criar('lancamentos', l))); }
@@ -93,7 +98,9 @@ function Historico({ meta, depositos, aoFechar }: { meta: Meta; depositos: Depos
 }
 
 export function Metas() {
-  const metas = useLista('metas'), depositos = useLista('metas_depositos'), { porId } = useContas(), gravar = useGravar(), h = hoje();
+  const metas = useLista('metas'), depositos = useLista('metas_depositos'), { porId } = useContas(), { familia, espacos, corDe, gente, pessoa, podeMexer } = useSessao(), gravar = useGravar(), h = hoje();
+  const conjunta = (m: Meta) => m.espaco_id === familia && !espacos.some((e) => e.id === familia);
+  const quem = (id: string) => (id === pessoa.id ? 'Você' : gente.find((g) => g.id === id)?.nome.split(' ')[0] ?? 'Outra pessoa');
   const [janela, setJanela] = useState<{ tipo: 'form' | 'guardar' | 'historico' | 'excluir'; meta?: Meta } | null>(null), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), fechar = () => setJanela(null);
   const de = (m: Meta) => depositos.lista.filter((d) => d.meta_id === m.id), guardado = (m: Meta) => de(m).reduce((t, d) => t + d.valor, m.valor_inicial);
   const lista = [...metas.lista].sort((a, b) => Number(!!a.concluida_em) - Number(!!b.concluida_em) || (a.prazo ?? '9').localeCompare(b.prazo ?? '9'));
@@ -109,9 +116,10 @@ export function Metas() {
               <li key={m.id}><Cartao semMargem className="h-full">
                 <div className="flex items-start gap-4 pt-4 pr-2 pl-5"><Anel meta={m} parte={tem / m.valor_alvo} />
                   <div className="min-w-0 flex-1 pt-1"><h2 className="truncate text-[17px] font-medium">{m.nome}</h2><Valor v={tem} className="text-xl font-semibold" /><p className="text-[13.5px] text-fraco">de <Valor v={m.valor_alvo} />, {porcento(tem / m.valor_alvo)}</p></div>
-                  <MenuMais rotulo={`Opções de ${m.nome}`} itens={[{ nome: 'Editar', icone: 'edit', acao: () => setJanela({ tipo: 'form', meta: m }) }, { nome: 'Ver histórico', icone: 'history', acao: () => setJanela({ tipo: 'historico', meta: m }) }, 'linha', { nome: 'Excluir', icone: 'delete', perigo: true, acao: () => setJanela({ tipo: 'excluir', meta: m }) }]} /></div>
+                  <MenuMais rotulo={`Opções de ${m.nome}`} itens={podeMexer(m.espaco_id) ? [{ nome: 'Editar', icone: 'edit', acao: () => setJanela({ tipo: 'form', meta: m }) }, { nome: 'Ver histórico', icone: 'history', acao: () => setJanela({ tipo: 'historico', meta: m }) }, 'linha', { nome: 'Excluir', icone: 'delete', perigo: true, acao: () => setJanela({ tipo: 'excluir', meta: m }) }] : [{ nome: 'Ver histórico', icone: 'history', acao: () => setJanela({ tipo: 'historico', meta: m }) }]} /></div>
+                {conjunta(m) && (() => { const partes = new Map<string, number>(); for (const d of de(m)) partes.set(d.dono_id, (partes.get(d.dono_id) ?? 0) + d.valor); return partes.size > 0 && <p className="flex flex-wrap gap-x-3 px-5 pt-2 text-[13px] text-fraco">{[...partes].map(([id, v]) => <span key={id} className="flex items-center gap-1.5"><i className="size-2 rounded-full" style={{ background: corDe(id) }} />{quem(id)} guardou <Valor v={v} className="text-texto" /></span>)}</p>; })()}
                 <p className={cx('min-h-11 px-5 pt-3 text-pretty', atrasada ? 'text-vermelho' : 'text-fraco')}>{falta === 0 ? 'Meta alcançada. Parabéns!' : atrasada ? <>O prazo passou em {diaCurto(m.prazo!)} e faltam <Valor v={falta} />.</> : m.prazo ? <>Guarde <b className="num text-texto">{reais(Math.ceil(falta / Math.max(1, meses)))}</b> por mês para chegar em {nomeDoMes(m.prazo.slice(0, 7)).toLowerCase()}.</> : <>Faltam <Valor v={falta} className="text-texto" />.</>}</p>
-                <div className="mt-auto flex items-center gap-2 pt-3 pr-3 pb-3 pl-5">{falta === 0 ? <Etiqueta tom="verde" icone="check">Alcançada</Etiqueta> : conta ? <Etiqueta icone="account_balance">{conta.nome}</Etiqueta> : null}{!m.compartilhado && <Icone nome="lock" className="size-4.5 text-fraco" />}<span className="flex-1" /><Botao variante="suave" icone="add" onClick={() => setJanela({ tipo: 'guardar', meta: m })}>Guardar</Botao></div>
+                <div className="mt-auto flex items-center gap-2 pt-3 pr-3 pb-3 pl-5">{falta === 0 ? <Etiqueta tom="verde" icone="check">Alcançada</Etiqueta> : conta ? <Etiqueta icone="account_balance">{conta.nome}</Etiqueta> : null}{conjunta(m) ? <Etiqueta icone="group">Conjunta</Etiqueta> : <DoEspaco id={m.espaco_id} />}<span className="flex-1" />{podeMexer(m.espaco_id) && <Botao variante="suave" icone="add" onClick={() => setJanela({ tipo: 'guardar', meta: m })}>Guardar</Botao>}</div>
               </Cartao></li>
             );
           })}

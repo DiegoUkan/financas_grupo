@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { exemplo, ESPACOS, PESSOA } from '../app/dados/exemplo.ts';
+import { exemplo, MAPA, MEMBROS, PESSOA } from '../app/dados/exemplo.ts';
 import { atender, ferramentasDe, type Entrada, type Nivel } from '../app/dados/mcp.ts';
 import { criarSimulado } from '../app/dados/simulado.ts';
 // @ts-expect-error a função roda no servidor e é JavaScript puro
 import { criarTratador } from '../funcoes/financas/tratador.js';
 
 async function cenario(nivel: Nivel) {
-  const m = new Map<string, string>(), s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }, { sessao: PESSOA, espacos: ESPACOS, ...exemplo('2026-12-10') });
+  const m = new Map<string, string>(), s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }, { sessao: PESSOA, mapa: MAPA, membros: MEMBROS, ...exemplo('2026-12-10') });
   await s.entrar('a@exemplo.test', 'x');
-  const e: Entrada = { s, espacoId: ESPACOS[0]!.id, pessoaId: PESSOA.id, nome: 'Ana', nivel, hoje: '2026-12-10' };
+  const e: Entrada = { s, espacoId: 'fam', pessoaId: PESSOA.id, nome: 'Ana', nivel, hoje: '2026-12-10' };
   const pedir = async (method: string, params?: object) => (await atender({ jsonrpc: '2.0', id: 1, method, params }, e)).json as { result: any; error?: { code: number } };
   return { s, e, pedir, usar: async (name: string, args: object = {}) => { const { result } = await pedir('tools/call', { name, arguments: args }); return { texto: result.content[0].text as string, erro: result.isError as boolean }; } };
 }
@@ -27,22 +27,26 @@ test('mcp: apresenta, lista conforme o nível e responde avisos sem corpo', asyn
 });
 
 test('mcp: o nível é conferido na hora de usar, não só na lista', async () => {
-  const total = async (c: Awaited<ReturnType<typeof cenario>>) => (await c.s.lancamentos(c.e.espacoId, { de: '2000-01-01', ate: '2100-01-01' })).length, item = { itens: [{ tipo: 'despesa', descricao: 'Feira', valor: 45.9, conta: 'Itaú' }] };
+  const total = async (c: Awaited<ReturnType<typeof cenario>>) => (await c.s.lancamentos(['casa', 'empresa', 'bruno'], { de: '2000-01-01', ate: '2100-01-01' })).length, item = { itens: [{ tipo: 'despesa', descricao: 'Feira', valor: 45.9, conta: 'Itaú' }] };
   const l = await cenario('leitura'), antes = await total(l), r = await l.usar('criar_lancamentos', item);
   assert.ok(r.erro && /não permite/.test(r.texto)); assert.equal(await total(l), antes);
   const c = await cenario('lancar'); assert.equal((await c.usar('criar_lancamentos', item)).erro, false); assert.equal(await total(c), antes + 1);
   assert.ok((await c.usar('excluir_lancamentos', { refs: ['#x'] })).erro);
 });
 
-test('mcp: consulta em uma chamada, altera e exclui em outra, sem sair do espaço', async () => {
+test('mcp: consulta em uma chamada, altera e exclui em outra, e não mexe onde a pessoa só vê', async () => {
   const { usar, s, e } = await cenario('tudo');
-  assert.match((await usar('ver_cadastros')).texto, /Contas: .*Itaú/);
+  assert.match((await usar('ver_cadastros')).texto, /Contas em que pode lançar: .*Itaú/);
   const q = JSON.parse((await usar('consultar_lancamentos', { de: '2026-12-01', ate: '2026-12-31', tipo: 'despesa' })).texto), ref = q.lancamentos[0].ref as string, id = ref.slice(1);
   assert.equal((await usar('alterar_lancamentos', { refs: [ref], mudancas: { descricao: 'Nome novo' } })).erro, false);
-  assert.equal((await s.porIds(e.espacoId, [id]))[0]!.descricao, 'Nome novo');
-  const fora = await atender({ id: 1, method: 'tools/call', params: { name: 'excluir_lancamentos', arguments: { refs: [ref] } } }, { ...e, espacoId: 'outro' });
-  assert.equal((fora.json as any).result.isError, true); assert.equal((await s.porIds(e.espacoId, [id])).length, 1);
-  assert.equal((await usar('excluir_lancamentos', { refs: [ref] })).erro, false); assert.equal((await s.porIds(e.espacoId, [id])).length, 0);
+  const todos = ['casa', 'empresa', 'bruno'];
+  assert.equal((await s.porIds(todos, [id]))[0]!.descricao, 'Nome novo');
+  // Sem dizer os espaços vale a visão padrão (os da Ana). O do Bruno ela consulta, mas não muda.
+  const dele = JSON.parse((await usar('consultar_lancamentos', { de: '2026-12-01', ate: '2026-12-31', espacos: ['Pessoal'] })).texto), refDele = dele.lancamentos[0].ref as string;
+  assert.ok(dele.quantidade > 0 && !q.lancamentos.some((l: { ref: string }) => l.ref === refDele));
+  const r = await usar('excluir_lancamentos', { refs: [refDele] });
+  assert.ok(r.erro && /só pode ver/.test(r.texto), r.texto); assert.equal((await s.porIds(todos, [refDele.slice(1)])).length, 1);
+  assert.equal((await usar('excluir_lancamentos', { refs: [ref] })).erro, false); assert.equal((await s.porIds(todos, [id])).length, 0);
 });
 
 test('mcp: token só aparece ao criar, vale só para quem está no espaço e para de valer ao cancelar', async () => {

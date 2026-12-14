@@ -125,8 +125,8 @@ export type Pronto = { contas: Conta[]; categorias: Categoria[]; series: Serie[]
 export const semContas = (itens: Item[], fora: Set<string>) => itens.filter((i) => !fora.has(i.conta) && !(i.conta_destino && fora.has(i.conta_destino)));
 
 /** `arquivo` é tudo o que foi lido, inclusive o que não vai entrar: é por ele que se sabe quais fixas pararam. */
-export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string; espacoId: string; /** Os outros espaços da pessoa: uma conta movida traz de lá as suas fixas. */ outrosEspacos?: string[]; ctx: Contexto; importacaoId: string; /** O que já está no app: evita pagar de novo uma fatura paga. */ existentes?: Lancamento[]; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; compartilhado: boolean; repetirFixas: boolean }): Pronto {
-  const r: Pronto = { contas: [], categorias: [], series: [], grupos: [] }, contaPorNome = new Map<string, Conta>(), base = { espaco_id: o.espacoId, dono_id: o.ctx.pessoaId, compartilhado: o.compartilhado };
+export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string; espacoId: string; /** Onde moram as categorias, que são da família toda. */ familia?: string; /** Os outros espaços da pessoa: uma conta movida traz de lá as suas fixas. */ outrosEspacos?: string[]; ctx: Contexto; importacaoId: string; /** O que já está no app: evita pagar de novo uma fatura paga. */ existentes?: Lancamento[]; contas: Conta[]; categorias: Categoria[]; series: Serie[]; destinos: Record<string, Destino>; repetirFixas: boolean }): Pronto {
+  const r: Pronto = { contas: [], categorias: [], series: [], grupos: [] }, contaPorNome = new Map<string, Conta>(), base = { espaco_id: o.espacoId, dono_id: o.ctx.pessoaId, compartilhado: true }, familia = o.familia ?? o.espacoId;
   const conta = (nome: string): Conta => {
     const pronta = contaPorNome.get(nome);
     if (pronta) return pronta;
@@ -140,10 +140,10 @@ export function montar(itens: Item[], o: { arquivo?: Importado[]; hoje?: string;
     if (!nome) return null;
     const todas = () => [...o.categorias, ...r.categorias], achar = (n: string, pai: string | null) => todas().find((c) => c.tipo === tipo && c.pai_id === pai && plano(c.nome) === plano(n));
     let mae = achar(nome, null);
-    if (!mae) { const n = todas().filter((c) => c.tipo === tipo && !c.pai_id).length; mae = { id: o.ctx.novoId(), espaco_id: o.espacoId, nome: nome.slice(0, 60), tipo, pai_id: null, cor: CORES[(n * 5) % CORES.length]!, icone: 'category', arquivada: false }; r.categorias.push(mae); }
+    if (!mae) { const n = todas().filter((c) => c.tipo === tipo && !c.pai_id).length; mae = { id: o.ctx.novoId(), espaco_id: familia, nome: nome.slice(0, 60), tipo, pai_id: null, cor: CORES[(n * 5) % CORES.length]!, icone: 'category', arquivada: false, espacos: [], conferir: false }; r.categorias.push(mae); }
     if (!filha || plano(filha) === plano(nome)) return mae.id;
     let f = achar(filha, mae.id);
-    if (!f) { f = { id: o.ctx.novoId(), espaco_id: o.espacoId, nome: filha.slice(0, 60), tipo, pai_id: mae.id, cor: null, icone: null, arquivada: false }; r.categorias.push(f); }
+    if (!f) { f = { id: o.ctx.novoId(), espaco_id: familia, nome: filha.slice(0, 60), tipo, pai_id: mae.id, cor: null, icone: null, arquivada: false, espacos: [], conferir: false }; r.categorias.push(f); }
     return f.id;
   };
   const jaTem = new Set(o.series.map((s) => s.id)), ctx: Contexto = { ...o.ctx, origem: 'importacao' }, serieDe = new Map<string, string>(), ultimas = new Map<string, { i: Item; l: Lancamento }>();

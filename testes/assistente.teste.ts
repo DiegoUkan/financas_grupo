@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { executar, FERRAMENTAS, instrucoes, recentes, type Acesso, type MensagemIa } from '../app/dados/ferramentas.ts';
-import { exemplo, ESPACOS, PESSOA } from '../app/dados/exemplo.ts';
+import { exemplo, MAPA, MEMBROS, PESSOA } from '../app/dados/exemplo.ts';
 import { iaSimulada } from '../app/dados/ia-simulada.ts';
 import { novoId } from '../app/dados/servidor.ts';
 import { criarSimulado } from '../app/dados/simulado.ts';
@@ -10,10 +10,11 @@ import { arrumarUrl, criarTratador, ehInterno } from '../funcoes/financas/tratad
 
 const HOJE = '2026-12-10';
 async function cenario() {
-  const m = new Map<string, string>(), dados = exemplo(HOJE), s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }, { sessao: PESSOA, espacos: ESPACOS, ...dados }), espacoId = ESPACOS[0]!.id;
+  const m = new Map<string, string>(), dados = exemplo(HOJE), s = criarSimulado({ getItem: (k) => m.get(k) ?? null, setItem: (k, v) => { m.set(k, v); } }, { sessao: PESSOA, mapa: MAPA, membros: MEMBROS, ...dados }), ids = ['fam', ...MAPA.espacos.map((e) => e.id)];
   await s.entrar('a@exemplo.test', 'x');
-  const [contas, categorias, faturas, orcamentos, metas, depositos] = await Promise.all([s.listar('contas', espacoId), s.listar('categorias', espacoId), s.listar('faturas', espacoId), s.listar('orcamentos', espacoId), s.listar('metas', espacoId), s.listar('metas_depositos', espacoId)]);
-  const a: Acesso = { s, espacoId, nome: 'Ana', contas, categorias, faturas, orcamentos, metas, depositos, ctx: { pessoaId: PESSOA.id, novoId, faturas }, refs: new Map(), mes: '2026-12', hoje: HOJE };
+  const [contas, categorias, faturas, orcamentos, metas, depositos] = await Promise.all([s.listar('contas', ids), s.listar('categorias', ids), s.listar('faturas', ids), s.listar('orcamentos', ids), s.listar('metas', ids), s.listar('metas_depositos', ids)]);
+  // A Ana está vendo só a Casa; Empresa e o espaço do Bruno existem, mas não estão marcados.
+  const a: Acesso = { s, nome: 'Ana', todos: MAPA.espacos, vendo: [MAPA.espacos[0]!], familia: 'fam', gente: MAPA.gente, contas, categorias, faturas, orcamentos, metas, depositos, ctx: { pessoaId: PESSOA.id, novoId, faturas }, refs: new Map(), mes: '2026-12', hoje: HOJE };
   return { a, s, usar: (nome: string, x: object, total = false) => executar(nome, JSON.stringify(x), a, total) };
 }
 
@@ -64,16 +65,36 @@ test('assistente: alterar, excluir e lote pedem confirmação, a não ser com li
 test('assistente: fatura, saldos, orçamentos, metas e relatório', async () => {
   const { s, a, usar } = await cenario();
   const antes = JSON.parse((await usar('consultar_saldos', {})).texto) as { cartoes: { nome: string; falta_pagar: string }[] };
-  assert.match(antes.cartoes[0]!.nome, /\(cartão\)$/);
+  assert.match(antes.cartoes[0]!.nome, /\(cartão, Casa\)$/);
   const p = await usar('pagar_fatura', { cartao: 'Nubank (cartão)' });
   assert.equal(p.plano!.modo, 'direto', p.texto);
   await s.gravar(p.plano!.ops);
   assert.match((await usar('pagar_fatura', { cartao: 'nubank' })).texto, /não tem valor a pagar/);
-  assert.ok((JSON.parse((await usar('consultar_orcamentos_e_metas', {})).texto) as { orcamentos: unknown[] }).orcamentos.length === a.orcamentos.length);
-  assert.equal((await usar('criar_orcamento', { categorias: ['Lazer'], valor: 300 })).plano!.ops[0]!.tabela, 'orcamentos');
+  // Na Casa entram o orçamento dela e o conjunto; o Alimentação do Bruno fica de fora.
+  const om = JSON.parse((await usar('consultar_orcamentos_e_metas', {})).texto) as { orcamentos: { nome: string; espaco: string }[] };
+  assert.deepEqual(om.orcamentos.map((o) => o.nome).sort(), a.orcamentos.filter((o) => o.espaco_id === 'casa' || o.espacos.includes('casa')).map((o) => o.nome).sort());
+  assert.ok(om.orcamentos.some((o) => /^conjunto de/.test(o.espaco)));
+  const novo = (await usar('criar_orcamento', { categorias: ['Lazer'], valor: 300 })).plano!.ops[0]!;
+  assert.ok(novo.acao === 'criar' && novo.tabela === 'orcamentos' && novo.linha.espaco_id === 'casa');
+  assert.match((await usar('criar_orcamento', { categorias: ['Lazer'], valor: 300, espaco: 'Pessoal' })).texto, /só pode ver/);
   assert.match((await usar('abrir_relatorio', { de: '2026-01-01', ate: '2026-12-31', agrupar: 'mes' })).link!.para, /^\/relatorios\?.*agrupar=mes/);
   const i = instrucoes(a);
-  assert.ok(i.includes('Nubank (cartão)') && i.includes('Mercado') && !a.contas.some((c) => c.id.length > 8 && i.includes(c.id)));
+  assert.ok(i.includes('Nubank (cartão, Casa)') && i.includes('Mercado') && !a.contas.some((c) => c.id.length > 8 && i.includes(c.id)));
+});
+
+test('assistente: consulta vários espaços, não mexe onde só pode ver e transferência entre espaços conta como gasto', async () => {
+  const { a, usar } = await cenario();
+  const dez = { de: '2026-12-01', ate: '2026-12-31' }, ver = async (x: object) => JSON.parse((await usar('consultar_lancamentos', { ...dez, ...x })).texto) as { quantidade: number; entradas: string; espacos?: string[]; lancamentos: { conta: string; conta_como?: string }[] };
+  const casa = await ver({}), tudo = await ver({ espacos: ['Casa', 'Empresa', 'Pessoal'] });
+  assert.ok(tudo.quantidade > casa.quantidade && tudo.espacos!.length === 3);
+  // O pró-labore sai da Empresa para a Casa: vendo só a Casa, é receita; vendo os dois juntos, não é.
+  const pro = (r: typeof casa) => r.lancamentos.filter((l) => l.conta_como);
+  assert.ok(pro(casa).some((l) => l.conta_como === 'receita'));
+  assert.ok(!pro(await ver({ espacos: ['Casa', 'Empresa'] })).some((l) => /Conta PJ|Itaú/.test(l.conta) && l.conta_como));
+  // A conta do Bruno aparece para consultar, mas não para lançar.
+  assert.match((await usar('criar_lancamentos', { itens: [{ tipo: 'despesa', descricao: 'X', valor: 5, conta: 'Inter' }] })).texto, /só pode ver|não existe/);
+  const i = instrucoes(a);
+  assert.ok(i.includes('Casa') && i.includes('Empresa') && /Bruno/.test(i));
 });
 
 test('assistente: a conversa cortada começa sempre em uma fala da pessoa', () => {
@@ -102,7 +123,7 @@ function servidorFalso(resposta: (url: string, init: RequestInit) => unknown = (
     Query: { equal: (c: string, v: unknown) => JSON.stringify({ c, v }), limit: () => 'null' }, agora: () => relogio,
     db: { listRows: async (x: { tableId: string; queries: string[] }) => ({ rows: filtra(tabelas[x.tableId]!, x.queries) }), createRow: async (x: { tableId: string; rowId: string; data: object }) => { tabelas[x.tableId]!.push({ $id: x.rowId, ...x.data }); }, updateRow: async (x: { tableId: string; rowId: string; data: object }) => { Object.assign(tabelas[x.tableId]!.find((l) => l.$id === x.rowId)!, x.data); }, deleteRow: async (x: { tableId: string; rowId: string }) => { tabelas[x.tableId] = tabelas[x.tableId]!.filter((l) => l.$id !== x.rowId); } },
     users: { list: async (x: { queries: string[] }) => ({ users: filtra(pessoas, x.queries) }), create: async (x: { userId: string; email: string }) => { pessoas.push({ $id: x.userId, email: x.email }); } },
-    teams: { listMemberships: async (x: { teamId: string; queries: string[] }) => ({ memberships: filtra(membros.filter((m) => m.teamId === x.teamId), x.queries) }), createMembership: async (x: { teamId: string; userId: string }) => { membros.push({ ...x, roles: [], confirm: true }); }, get: async () => ({ name: 'Família' }) },
+    teams: { listMemberships: async (x: { teamId: string; queries: string[] }) => ({ memberships: filtra(membros.filter((m) => m.teamId === x.teamId), x.queries) }), createMembership: async (x: { teamId: string; userId: string; roles?: string[] }) => { membros.push({ ...x, roles: x.roles ?? [], confirm: true }); }, get: async () => ({ name: 'Família', prefs: { tipo: 'familia' } }) },
     resolver: async (h: string) => [{ address: h === 'casa.test' ? '192.168.0.10' : '93.184.216.34' }],
     buscar: async (url: string, init: RequestInit) => { pedidos.push({ url, init }); const r = resposta(url, init); return r instanceof Response ? r : new Response(JSON.stringify(r)); },
   }) as (c: string, corpo: string, p: string | null) => Promise<{ codigo: number; corpo: Record<string, unknown> }>;
@@ -142,14 +163,15 @@ test('função da IA: bloqueia a rede da casa, traduz falhas e recusa caminho es
 });
 
 test('convites: usam uma vez, vencem, criam a conta certa e não tomam conta existente', async () => {
-  const f = servidorFalso(), novo = async (email: string, separado = false) => String((await f.chamar('/convites/criar', { espacoId: 'fam', email, separado })).corpo['codigo']);
-  assert.equal((await f.chamar('/convites/criar', { espacoId: 'fam', email: 'x@y.test' }, 'bia')).codigo, 403);
+  const f = servidorFalso(), novo = async (email: string, separado = false) => String((await f.chamar('/convites/criar', { familia: 'fam', email, separado })).corpo['codigo']);
+  assert.equal((await f.chamar('/convites/criar', { familia: 'fam', email: 'x@y.test' }, 'bia')).codigo, 403);
   const c = await novo('Caio@Exemplo.test');
   assert.ok(!JSON.stringify(f.tabelas).includes(c), 'o código não fica guardado');
-  assert.deepEqual((await f.chamar('/convites/ver', { codigo: c }, null)).corpo, { email: 'caio@exemplo.test', espaco: 'Família', temConta: false });
+  assert.deepEqual((await f.chamar('/convites/ver', { codigo: c }, null)).corpo, { email: 'caio@exemplo.test', espaco: 'Família', familia: true, temConta: false });
   assert.equal((await f.chamar('/convites/aceitar', { codigo: c, nome: 'Caio', senha: '123' }, null)).codigo, 400);
   assert.equal((await f.chamar('/convites/aceitar', { codigo: c, nome: 'Caio', senha: 'uma-senha-boa' }, null)).codigo, 200);
   assert.equal(f.membros.filter((m) => m.teamId === 'fam').length, 3);
+  assert.deepEqual(f.membros.at(-1)!.roles, ['mexer'], 'quem entra na família pode mexer nas categorias');
   assert.equal((await f.chamar('/convites/aceitar', { codigo: c, nome: 'Caio', senha: 'uma-senha-boa' }, null)).codigo, 410);
   const pai = await novo('pai@exemplo.test', true);
   await f.chamar('/convites/aceitar', { codigo: pai, nome: 'Pai', senha: 'uma-senha-boa' }, null);

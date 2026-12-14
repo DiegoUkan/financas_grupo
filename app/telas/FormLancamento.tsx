@@ -24,13 +24,13 @@ export const opcoesDeConta = (contas: Conta[]): Opcao[] => contas.map((c) => ({ 
 
 /** O último lançamento de cada descrição, entre os que já foram abertos. */
 export function useHistorico(): Lancamento[] {
-  const cache = useQueryClient(), { espaco } = useSessao();
+  const cache = useQueryClient(), { vendo } = useSessao();
   return useMemo(() => {
-    const m = new Map<string, Lancamento>();
-    const listas = cache.getQueryCache().findAll({ queryKey: ['l', espaco.id, 'periodo'] }).flatMap((q) => (q.state.data as Lancamento[] | undefined) ?? []);
-    for (const l of listas) { const k = `${l.tipo}|${l.descricao.toLowerCase()}`, a = m.get(k); if (!a || a.caixa_em < l.caixa_em) m.set(k, l); }
+    const m = new Map<string, Lancamento>(), meus = new Set(vendo.map((e) => e.id));
+    const listas = cache.getQueryCache().findAll({ predicate: (q) => q.queryKey[0] === 'l' && q.queryKey[2] === 'periodo' }).flatMap((q) => (q.state.data as Lancamento[] | undefined) ?? []);
+    for (const l of listas) { if (!meus.has(l.espaco_id)) continue; const k = `${l.tipo}|${l.descricao.toLowerCase()}`, a = m.get(k); if (!a || a.caixa_em < l.caixa_em) m.set(k, l); }
     return [...m.values()];
-  }, [cache, espaco.id]);
+  }, [cache, vendo]);
 }
 /** Usa o que já foi lançado para sugerir descrição, categoria e conta. */
 function useSugestoes(texto: string, tipo: Tipo) {
@@ -41,23 +41,30 @@ function useSugestoes(texto: string, tipo: Tipo) {
 
 type Aberto = { tipo?: Tipo; lancamento?: Lancamento; copia?: boolean; conta_id?: string; destino_id?: string; valor?: number; estorno?: boolean; aviso?: { id: string; feito: () => void }; aoFechar: () => void };
 export function FormLancamento(p: Aberto) {
-  const l = p.lancamento;
+  const l = p.lancamento, { podeMexer } = useSessao();
+  // Num espaço de só ver, o lançamento abre para conferir, sem editar.
+  if (l && !p.copia && !podeMexer(l.espaco_id)) return <Detalhe lancamento={l} aoFechar={p.aoFechar} soVer />;
   if (l && (l.tipo === 'pagamento_fatura' || l.tipo === 'ajuste')) return <Detalhe lancamento={l} aoFechar={p.aoFechar} />;
   return <Formulario {...p} />;
 }
 
 function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id, destino_id, valor: valorInicial = 0, estorno: estornoInicial = false, aviso, aoFechar }: Aberto) {
-  const { contas, cartoes, porId } = useContas(), cats = useCategorias(), { mes, abrir } = useSessao(), series = useLista('series'), ctx = useContexto(), gravar = useGravar(), s = useServidor();
+  const { paraLancar, porId } = useContas(), cats = useCategorias(), { mes, abrir, ondeCriar, espacos, nomeDe, corDe, donoDe } = useSessao(), series = useLista('series'), ctx = useContexto(), gravar = useGravar(), s = useServidor();
+  // Só aparecem as contas dos espaços marcados em que a pessoa pode mexer.
+  const contas = paraLancar.filter((c) => c.tipo !== 'cartao'), cartoes = paraLancar.filter((c) => c.tipo === 'cartao'), ultima = localStorage.getItem('ultima-conta');
+  const inicial = contas.find((c) => c.principal && c.espaco_id === ondeCriar?.id) ?? contas.find((c) => c.principal) ?? paraLancar.find((c) => c.id === ultima) ?? contas[0];
   const editando = lancamento && !copia ? lancamento : undefined, h = hoje(), padrao = aviso && lancamento ? lancamento.lancado_em : h.slice(0, 7) === mes ? h : `${mes}-01`;
   const [tipo, setTipo] = useState<Tipo>((lancamento?.tipo as Tipo | undefined) ?? tipoInicial);
   const [valor, setValor] = useState(Math.abs(lancamento?.valor ?? valorInicial)), [descricao, setDescricao] = useState(lancamento?.descricao ?? ''), [categoria, setCategoria] = useState(lancamento?.categoria_id ?? (estornoInicial ? cats.categorias.find((c) => c.tipo === 'despesa' && !c.arquivada && /^estornos?$/i.test(c.nome))?.id : null) ?? null);
-  const [contaId, setConta] = useState<string | null>(() => lancamento?.conta_id ?? conta_id ?? contas.find((c) => c.principal)?.id ?? localStorage.getItem('ultima-conta') ?? contas[0]?.id ?? null), [destinoId, setDestino] = useState<string | null>(destino_id ?? null);
+  const [contaId, setConta] = useState<string | null>(() => lancamento?.conta_id ?? conta_id ?? inicial?.id ?? null), [destinoId, setDestino] = useState<string | null>(destino_id ?? null);
+  const [catSaida, setCatSaida] = useState<string | null>(null), [catEntrada, setCatEntrada] = useState<string | null>(null);
   const [estorno, setEstorno] = useState(lancamento ? lancamento.tipo === 'despesa' && lancamento.valor > 0 : estornoInicial), [faturaMes, setFaturaMes] = useState<string | null>(null), devolve = estorno && tipo === 'despesa';
   const [vence, setVence] = useState(editando ? lancamento!.vence_em : padrao), [lancado, setLancado] = useState(editando ? lancamento!.lancado_em : padrao), [pago, setPago] = useState(editando ? !!lancamento!.efetivado_em : padrao <= h), [pagoEm, setPagoEm] = useState(editando?.efetivado_em ?? null);
   const [repete, setRepete] = useState<Repete>('unica'), [frequencia, setFrequencia] = useState<Frequencia>('mensal'), [fim, setFim] = useState(''), [vezes, setVezes] = useState(2), [primeira, setPrimeira] = useState(1), [porParcela, setPorParcela] = useState(false);
   const [obs, setObs] = useState(lancamento?.observacoes ?? ''), [mais, setMais] = useState(!!lancamento?.observacoes), [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), [perguntar, setPerguntar] = useState<'salvar' | 'excluir' | null>(null), [focoDescricao, setFocoDescricao] = useState(false);
 
   const conta = contaId ? porId.get(contaId) : undefined, cartao = conta?.tipo === 'cartao', transferencia = tipo === 'transferencia', sugestoes = useSugestoes(descricao, tipo);
+  const destino = destinoId ? porId.get(destinoId) : undefined, entreEspacos = transferencia && !!conta && !!destino && conta.espaco_id !== destino.espaco_id;
   const serie = series.lista.find((x) => x.id === editando?.serie_id), parcelavel = repete === 'parcelada' && !transferencia;
   const fatura = cartao && lancado ? (faturaMes && repete !== 'fixa' ? datasDaFatura(conta, faturaMes, ctx.faturas) : editando && editando.conta_id === contaId && editando.lancado_em === lancado ? { mes: editando.mes_caixa, vence_em: editando.vence_em } : faturaDaCompra(conta, lancado, ctx.faturas)) : null;
   const valores = parcelavel ? (porParcela ? Array<number>(vezes - primeira + 1).fill(valor) : dividir(valor, vezes).slice(primeira - 1)) : [];
@@ -67,7 +74,10 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
   const [pontas, setPontas] = useState<Lancamento[] | null>(null);
   if (editando?.grupo_tipo === 'transferencia' && editando.grupo_id && !pontas) {
     setPontas([]);
-    s.ligados('grupo_id', editando.grupo_id).then((ls) => { setPontas(ls); setConta(ls.find((l) => l.valor < 0)?.conta_id ?? null); setDestino(ls.find((l) => l.valor > 0)?.conta_id ?? null); }, setErro);
+    s.ligados('grupo_id', editando.grupo_id).then((ls) => {
+      const sai = ls.find((l) => l.valor < 0), entra = ls.find((l) => l.valor > 0);
+      setPontas(ls); setConta(sai?.conta_id ?? null); setDestino(entra?.conta_id ?? null); setCatSaida(sai?.categoria_id ?? null); setCatEntrada(entra?.categoria_id ?? null);
+    }, setErro);
   }
 
   const erros = {
@@ -86,11 +96,13 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
     setOcupado(false);
   }
   const novaSerie = (extra: Partial<Serie>): Serie => ({
-    id: novoId(), espaco_id: conta!.espaco_id, compartilhado: conta!.compartilhado, dono_id: conta!.compartilhado ? ctx.pessoaId : conta!.dono_id, tipo: 'fixa', frequencia, lancamento_tipo: tipo, descricao: descricao.trim() || 'Transferência', valor: tipo === 'receita' || devolve ? valor : -valor,
-    conta_id: conta!.id, conta_destino_id: transferencia ? destinoId : null, categoria_id: transferencia ? null : categoria, inicia_em: cartao ? lancado : vence, termina_em: fim || null, parcela_inicial: 1, parcelas: null, gerada_ate: null, ativa: true, ...extra,
+    id: novoId(), espaco_id: conta!.espaco_id, compartilhado: true, dono_id: ctx.pessoaId, tipo: 'fixa', frequencia, lancamento_tipo: tipo, descricao: descricao.trim() || 'Transferência', valor: tipo === 'receita' || devolve ? valor : -valor,
+    conta_id: conta!.id, conta_destino_id: transferencia ? destinoId : null, categoria_id: transferencia ? (entreEspacos ? catSaida : null) : categoria, categoria_destino_id: entreEspacos ? catEntrada : null, inicia_em: cartao ? lancado : vence, termina_em: fim || null, parcela_inicial: 1, parcelas: null, gerada_ate: null, ativa: true, ...extra,
   });
+  /** Na transferência entre espaços, cada lado leva a categoria dele. */
+  const deTransferencia = () => ({ ...rascunho(), categoria_saida: catSaida, categoria_entrada: catEntrada });
   function operacoesDeCriacao(): Operacao[] {
-    const r = rascunho(), destino = destinoId ? porId.get(destinoId) : undefined;
+    const r = rascunho();
     if (repete === 'fixa') {
       const ate = [mes, h.slice(0, 7), r.vence_em.slice(0, 7)].sort().at(-1)!, nova = novaSerie({}), linhas = gerarFixas(nova, [conta!, ...(destino ? [destino] : [])], ate, ctx);
       // O "já paguei" vale para a primeira ocorrência.
@@ -101,7 +113,7 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
       const nova = novaSerie({ tipo: 'parcelada', frequencia: 'mensal', parcelas: vezes, parcela_inicial: primeira, valor: tipo === 'receita' ? valores[0]! : -valores[0]! });
       return [criar('series', nova), ...montarParcelas(r, valores, primeira, conta!, ctx, nova.id).map((l) => criar('lancamentos', l))];
     }
-    const linhas = transferencia ? montarTransferencia(r, conta!, destino!, ctx) : [montarLancamento(r, conta!, ctx)];
+    const linhas = transferencia ? montarTransferencia(deTransferencia(), conta!, destino!, ctx) : [montarLancamento(r, conta!, ctx)];
     return linhas.map((l) => criar('lancamentos', l));
   }
   const avisoCriado = () => (repete === 'fixa' ? 'Conta fixa criada' : parcelavel ? `${valores.length} parcelas criadas` : { despesa: 'Despesa lançada', receita: 'Receita lançada', transferencia: 'Transferência lançada' }[tipo]);
@@ -113,7 +125,7 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
       await gravar(ops, avisoCriado()); aviso?.feito(); if (contaId) localStorage.setItem('ultima-conta', contaId); return; }
     const r = rascunho();
     if (transferencia) {
-      const [a, b] = montarTransferencia(r, conta!, porId.get(destinoId!)!, ctx, { grupo_id: editando.grupo_id, serie_id: editando.serie_id, origem: editando.origem });
+      const [a, b] = montarTransferencia({ ...r, categoria_saida: catSaida, categoria_entrada: catEntrada }, conta!, destino!, ctx, { grupo_id: editando.grupo_id, serie_id: editando.serie_id, origem: editando.origem });
       const [sai, entra] = [pontas?.find((l) => l.valor < 0), pontas?.find((l) => l.valor > 0)];
       if (!sai || !entra) throw new Error('A outra conta desta transferência não é visível para você.');
       await gravar([atualizar('lancamentos', { ...a, id: sai.id, criado_por: sai.criado_por }), atualizar('lancamentos', { ...b, id: entra.id, criado_por: entra.criado_por })], 'Transferência salva');
@@ -165,8 +177,13 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
         {transferencia ? <>
           <Escolha rotulo="Sai de" valor={contaId} mudar={setConta} opcoes={opcoesDeConta(contas)} erro={mostrar('conta')} />
           <Escolha rotulo="Vai para" valor={destinoId} mudar={setDestino} opcoes={opcoesDeConta(contas.filter((c) => c.id !== contaId))} erro={mostrar('destino')} />
+          {entreEspacos && <>
+            <Escolha rotulo={`Categoria em ${nomeDe(conta!.espaco_id)}`} valor={catSaida} mudar={setCatSaida} opcoes={cats.opcoes('despesa', [conta!.espaco_id])} semNada="Sem categoria" vazio="Sem categoria" />
+            <Escolha rotulo={`Categoria em ${nomeDe(destino!.espaco_id)}`} valor={catEntrada} mudar={setCatEntrada} opcoes={cats.opcoes('receita', [destino!.espaco_id])} semNada="Sem categoria" vazio="Sem categoria" />
+            <p className="text-[13.5px] text-pretty text-fraco sm:col-span-2">Vendo um espaço sozinho, a categoria conta como despesa ou receita. Com os dois marcados, é só dinheiro mudando de lugar.</p>
+          </>}
         </> : <>
-          <Escolha rotulo="Categoria" valor={categoria} mudar={setCategoria} opcoes={cats.opcoes(tipo as 'despesa')} semNada="Sem categoria" vazio="Sem categoria" />
+          <Escolha rotulo="Categoria" valor={categoria} mudar={setCategoria} opcoes={cats.opcoes(tipo as 'despesa', conta ? [conta.espaco_id] : undefined)} semNada="Sem categoria" vazio="Sem categoria" />
           <Escolha rotulo={tipo === 'receita' ? 'Entra em' : 'Conta ou cartão'} valor={contaId} mudar={setConta} opcoes={opcoesDeConta(tipo === 'receita' ? contas : [...contas, ...cartoes])} erro={mostrar('conta')} />
         </>}
       </div>
@@ -197,7 +214,7 @@ function Formulario({ tipo: tipoInicial = 'despesa', lancamento, copia, conta_id
         {tipo === 'despesa' && !editando?.parcelas && repete === 'unica' && <Chave rotulo="É um estorno" dica="O dinheiro de uma compra voltou. O valor abate as despesas." ligado={estorno} mudar={setEstorno} />}
         <Area rotulo="Observações" value={obs} maxLength={2000} onChange={(e) => setObs(e.target.value)} />
       </div> : <Botao variante="texto" className="self-start" icone="keyboard_arrow_down" onClick={() => setMais(true)}>Mais detalhes</Botao>}
-      {conta && <p className="flex items-center gap-1.5 text-[13.5px] text-fraco"><Icone nome={conta.compartilhado ? 'group' : 'lock'} className="size-4.5" />{conta.compartilhado ? 'Todos do espaço veem este lançamento.' : 'Só você vê este lançamento.'}</p>}
+      {conta && espacos.length > 1 && <p className="flex items-center gap-1.5 text-[13.5px] text-fraco"><i className="size-2.5 rounded-full" style={{ background: corDe(donoDe(conta.espaco_id)) }} />Fica no espaço {nomeDe(conta.espaco_id)}{entreEspacos && ` e em ${nomeDe(destino!.espaco_id)}`}.</p>}
       <Erro erro={erro} />
     </Janela>
   );
@@ -219,16 +236,17 @@ function Alcances({ acao, parcelada, ocupado, aoFechar, aoEscolher }: { acao: 's
 }
 
 /** Pagamento de fatura e ajuste de saldo: dá para conferir e desfazer, não editar campo a campo. */
-function Detalhe({ lancamento: l, aoFechar }: { lancamento: Lancamento; aoFechar: () => void }) {
-  const { porId } = useContas(), gravar = useGravar(), s = useServidor(), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), fatura = l.tipo === 'pagamento_fatura';
+function Detalhe({ lancamento: l, aoFechar, soVer }: { lancamento: Lancamento; aoFechar: () => void; soVer?: boolean }) {
+  const { porId } = useContas(), cats = useCategorias(), { nomeDe } = useSessao(), gravar = useGravar(), s = useServidor(), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), fatura = l.tipo === 'pagamento_fatura';
   const apagar = async () => {
     setOcupado(true);
     try { const ls = l.grupo_id ? await s.ligados('grupo_id', l.grupo_id) : [l]; await gravar(ls.map((x) => excluir('lancamentos', x.id)), fatura ? 'Pagamento desfeito, fatura reaberta' : 'Ajuste excluído'); aoFechar(); } catch (e) { setErro(e); setOcupado(false); }
   };
   return (
-    <Janela titulo={fatura ? 'Pagamento de fatura' : 'Ajuste de saldo'} aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Fechar</Botao><Botao variante="perigo" icone="undo" ocupado={ocupado} onClick={apagar}>{fatura ? 'Desfazer pagamento' : 'Excluir ajuste'}</Botao></>}>
+    <Janela titulo={soVer ? 'Lançamento' : fatura ? 'Pagamento de fatura' : 'Ajuste de saldo'} aoFechar={aoFechar} rodape={<><Botao variante="texto" onClick={aoFechar}>Fechar</Botao>{!soVer && <Botao variante="perigo" icone="undo" ocupado={ocupado} onClick={apagar}>{fatura ? 'Desfazer pagamento' : 'Excluir ajuste'}</Botao>}</>}>
       <Valor v={l.valor} tinta="auto" className="text-[34px] font-semibold" />
-      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 [&>dt]:text-fraco"><dt>Descrição</dt><dd>{l.descricao}</dd><dt>Conta</dt><dd>{nomeDaConta(porId.get(l.conta_id))}</dd><dt>Data</dt><dd>{diaCurto(l.efetivado_em ?? l.vence_em)}</dd></dl>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 [&>dt]:text-fraco"><dt>Descrição</dt><dd>{l.descricao}</dd><dt>Conta</dt><dd>{nomeDaConta(porId.get(l.conta_id))}</dd><dt>Data</dt><dd>{diaCurto(l.efetivado_em ?? l.vence_em)}</dd>{l.categoria_id && <><dt>Categoria</dt><dd>{cats.visual(l.categoria_id).nome}</dd></>}{soVer && <><dt>Espaço</dt><dd>{nomeDe(l.espaco_id)}</dd></>}</dl>
+      {soVer && <p className="flex items-center gap-2 text-[13.5px] text-fraco"><Icone nome="visibility" className="size-4.5" />Este espaço foi dividido com você só para ver.</p>}
       <Erro erro={erro} />
     </Janela>
   );

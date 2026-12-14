@@ -155,13 +155,45 @@ for (const tamanho of process.argv[2] ? [process.argv[2]] : ['pc', 'celular']) {
   await passo('move a conta para outro espaço, importa sem criar de novo, e traz de volta', async () => {
     const mover = async (para) => { await ir('/contas'); await p.getByRole('button', { name: 'Opções de Itaú' }).click(); await p.getByRole('menuitem', { name: 'Mover para outro espaço' }).click(); await janela().getByText(`para ${para}`).first().waitFor(); await foto('mover-conta'); await botao(`Mover para ${para}`).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); };
     const daConta = async () => { const d = await dados(), ls = d.lancamentos.filter((l) => l.conta_id === 'itau'); return { n: ls.length, soma: ls.reduce((t, l) => t + l.valor, 0), espacos: [...new Set([...ls, ...d.series.filter((x) => x.conta_id === 'itau'), ...d.contas.filter((c) => c.id === 'itau')].map((x) => x.espaco_id))], nomes: ls.map((l) => d.categorias.find((c) => c.id === l.categoria_id)?.nome).sort().join() }; };
-    const antes = await daConta(); await mover('Pessoal');
-    assert.deepEqual(await daConta(), { ...antes, espacos: ['pessoal'] }); assert.equal(await p.getByRole('heading', { name: 'Itaú', exact: true }).count(), 0);
+    // Vendo só a Casa: a conta sai da tela ao ir para a Empresa.
+    const ver = async (...ids) => { await p.evaluate((x) => sessionStorage.setItem('visao', JSON.stringify(x)), ids); };
+    await ver('casa'); const antes = await daConta(); await mover('Empresa');
+    assert.deepEqual(await daConta(), { ...antes, espacos: ['empresa'] }); assert.equal(await p.getByRole('heading', { name: 'Itaú', exact: true }).count(), 0);
     const linhas = ['Itaú', 'Nubank'].map((c, i) => `Importada ${i + 3},1${i}.50,0,01/12/2026 8:00,01/12/2026,01/12/2026,Nenhuma,0,0,Alimentação,Café,-,${c},,`);
-    await ir('/importar'); await p.locator('input[type=file]').setInputFiles(arq(linhas)); await p.getByText('Esta conta está no espaço Pessoal').waitFor(); await foto('importar-conta-de-fora'); await botao('Continuar').click(); await botao('Importar 1 lançamento').waitFor();
-    await p.evaluate(() => localStorage.setItem('espaco', 'pessoal')); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor(); await foto('conta-no-outro-espaco');
-    await mover('Família'); assert.deepEqual(await daConta(), { ...antes, espacos: ['familia'] });
-    await p.evaluate(() => localStorage.setItem('espaco', 'familia')); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor();
+    await ir('/importar'); await p.locator('input[type=file]').setInputFiles(arq(linhas)); await p.getByText('Esta conta está no espaço Empresa').waitFor(); await foto('importar-conta-de-fora'); await botao('Continuar').click(); await botao('Importar 1 lançamento').waitFor();
+    await ver('empresa'); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor(); await foto('conta-no-outro-espaco');
+    await mover('Casa'); assert.deepEqual(await daConta(), { ...antes, espacos: ['casa'] });
+    await ver('casa'); await ir('/contas'); await p.getByRole('heading', { name: 'Itaú', exact: true }).waitFor();
+    await p.evaluate(() => sessionStorage.removeItem('visao'));
+  });
+  await passo('seletor de espaços: soma o espaço do Bruno, que só dá para ver, e volta ao padrão', async () => {
+    await ir('/lancamentos'); assert.equal(await p.getByText('Salário Bruno').count(), 0);
+    const visao = () => p.evaluate(() => JSON.parse(sessionStorage.getItem('visao') ?? '[]'));
+    if (tamanho === 'pc') {
+      await p.getByRole('button', { name: /^Espaços na tela/ }).click(); await p.getByText('Ver somados').waitFor(); await foto('seletor-espacos');
+      await p.getByRole('menuitemcheckbox', { name: /Pessoal/ }).click(); await p.keyboard.press('Escape');
+    } else {
+      await botao('Abrir menu').click(); await p.getByRole('heading', { name: 'Ver somados' }).waitFor(); await foto('seletor-espacos');
+      await p.getByRole('button', { name: /^Pessoal/ }).click(); await p.keyboard.press('Escape');
+    }
+    assert.deepEqual((await visao()).sort(), ['bruno', 'casa', 'empresa']);
+    await p.waitForTimeout(600); await p.getByText('Salário Bruno').first().click(); await p.waitForTimeout(300);
+    assert.equal(await janela().getByRole('button', { name: 'Editar' }).count(), 0, 'no espaço só para ver não há Editar');
+    assert.equal(await janela().getByLabel('Valor', { exact: true }).count(), 0);
+    await p.keyboard.press('Escape'); await p.waitForTimeout(300);
+    if (tamanho === 'pc') { await p.getByRole('button', { name: /^Espaços na tela/ }).click(); await p.getByRole('menuitem', { name: 'Voltar ao padrão' }).click(); }
+    else { await botao('Abrir menu').click(); await botao('Voltar ao padrão').click(); await p.keyboard.press('Escape'); }
+    await p.waitForTimeout(400); assert.equal(await p.getByText('Salário Bruno').count(), 0);
+  });
+  await passo('espaço vazio: cria, exclui, e não deixa excluir o que tem dados', async () => {
+    await ir('/ajustes'); await botao('Novo espaço').click(); await campo('Nome').fill('Teste vazio'); await janela().getByRole('button', { name: 'Criar espaço' }).click();
+    await p.getByRole('dialog').waitFor({ state: 'detached' }); await p.waitForTimeout(500);
+    await botao('Opções de Empresa').click(); await p.getByRole('menuitem', { name: 'Excluir espaço' }).click();
+    await janela().getByText('Empresa ainda não está vazio').waitFor(); await janela().getByText(/Ele tem \d+ conta/).waitFor(); await foto('espaco-com-dados'); await botao('Entendi').click();
+    await botao('Opções de Teste vazio').click(); await p.getByRole('menuitem', { name: 'Excluir espaço' }).click();
+    await janela().getByText('O espaço está vazio.').waitFor(); await botao('Excluir espaço', janela()).click(); await p.getByRole('dialog').waitFor({ state: 'detached' }); await p.waitForTimeout(500);
+    assert.equal(await p.getByRole('button', { name: 'Opções de Teste vazio' }).count(), 0);
+    assert.ok(!(await dados()).mapa.espacos.some((e) => e.nome === 'Teste vazio'));
   });
   await passo('sem internet: lança, guarda na fila, e envia quando a conexão volta', async () => {
     await ir('/lancamentos'); await ctx.setOffline(true); await p.waitForTimeout(300);

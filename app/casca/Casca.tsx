@@ -1,7 +1,7 @@
 import { onlineManager } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
 import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router';
+import { NavLink, useLocation, useNavigate } from 'react-router';
 import { aparelho } from '../dados/aparelho.ts';
 import { useLancarAvisos } from '../dados/avisos.ts';
 import { useGerarFixas } from '../dados/consultas.ts';
@@ -9,7 +9,9 @@ import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { Estrela, Icone, Marca, type NomeIcone } from '../ui/Icone.tsx';
 import { cx, Dica } from '../ui/pecas.tsx';
 import { useVoltar } from '../ui/voltar.ts';
+import { nomeDaVisao } from '../../dominio/visao.ts';
 import { Avatar, useConta } from './Tela.tsx';
+import { Bolinhas, EspacosNaGaveta } from './Visao.tsx';
 
 export const MENU: ({ para: string; nome: string; icone: NomeIcone | 'estrela' } | 'linha')[] = [
   { para: '/', nome: 'Início', icone: 'dashboard' },
@@ -81,7 +83,7 @@ export function Casca({ children }: { children: ReactNode }) {
 const Item = ({ dica, children }: { dica: string | false; children: ReactNode }) => (dica ? <Dica texto={dica} lado="right">{children}</Dica> : children);
 
 function Gaveta({ aberta, fechar }: { aberta: boolean; fechar: () => void }) {
-  const { pessoa, espaco, espacos, trocarEspaco } = useSessao(), conta = useConta(), { demonstracao } = useServidor();
+  const { pessoa, espacos, vendo, nomeDe } = useSessao(), conta = useConta(), { demonstracao } = useServidor(), ir = useNavigate();
   useVoltar(aberta, fechar);
   return (
     <Dialog.Root open={aberta} onOpenChange={(a) => !a && fechar()}>
@@ -90,10 +92,10 @@ function Gaveta({ aberta, fechar }: { aberta: boolean; fechar: () => void }) {
         <Dialog.Content aria-describedby={undefined} className="fixed inset-y-0 left-0 z-40 flex w-[min(20rem,86vw)] animate-entrar-esq flex-col overflow-hidden rounded-r-[26px] bg-papel shadow-2xl outline-none md:hidden">
           <div className="bg-topo px-5 pt-[calc(1.1rem+env(safe-area-inset-top))] pb-4 text-white">
             <div className="flex items-center gap-2.5"><span className="grid size-9 place-items-center rounded-xl bg-white"><Marca className="size-7.5" /></span><Dialog.Title className="flex-1 text-lg font-semibold">Finanças</Dialog.Title><Dialog.Close aria-label="Fechar menu" className="-mr-2 grid size-11 place-items-center rounded-full active:bg-white/20"><Icone nome="close" className="size-6" /></Dialog.Close></div>
-            <div className="mt-3 flex items-center gap-3"><Avatar nome={pessoa.nome} className="size-10" /><div className="min-w-0"><p className="truncate font-medium">{pessoa.nome}</p><p className="text-sm opacity-90">Espaço {espaco.nome}{demonstracao && ', demonstração'}</p></div></div>
+            <div className="mt-3 flex items-center gap-3"><Avatar nome={pessoa.nome} className="size-10" /><div className="min-w-0"><p className="truncate font-medium">{pessoa.nome}</p><p className="flex items-center gap-1.5 text-sm opacity-90">{espacos.length > 1 && <Bolinhas claro />}<span className="truncate">{nomeDaVisao(vendo, espacos, (e) => nomeDe(e.id))}{demonstracao && ', demonstração'}</span></p></div></div>
           </div>
           <nav aria-label="Menu" className="flex flex-1 flex-col gap-0.5 overflow-y-auto p-3 pb-[calc(1rem+env(safe-area-inset-bottom))]">
-            {espacos.length > 1 && <div className="mb-2 flex gap-1.5 overflow-x-auto">{espacos.map((e) => <button key={e.id} type="button" aria-pressed={e.id === espaco.id} onClick={() => trocarEspaco(e.id)} className="min-h-10 shrink-0 rounded-full border border-linha px-4 text-sm font-medium text-fraco aria-pressed:border-azul aria-pressed:bg-azul-leve aria-pressed:text-azul-forte">{e.nome}</button>)}</div>}
+            <EspacosNaGaveta aoMudarPadrao={() => { fechar(); void ir('/ajustes#visao'); }} />
             {MENU.map((m, i) => m === 'linha' ? <hr key={i} className="mx-3 my-1.5 border-linha" /> : (
               <NavLink key={m.para} to={m.para} end={m.para === '/'} onClick={fechar} className={({ isActive }) => cx('flex min-h-12 shrink-0 items-center gap-4 rounded-full px-4 font-medium', isActive ? 'bg-azul-leve text-azul-forte' : 'active:bg-manso [&_svg]:text-fraco')}><Figura nome={m.icone} />{m.nome}</NavLink>
             ))}

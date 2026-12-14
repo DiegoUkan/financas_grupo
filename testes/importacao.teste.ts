@@ -73,7 +73,7 @@ test('só o extrato: não inventa entrada nem saída', () => {
 
 // Da leitura até o que é gravado.
 const CTX = () => { let n = 0; return { pessoaId: 'ana', novoId: () => `id${++n}` }; };
-const preparar = (itens: Item[], mais: Partial<Parameters<typeof montar>[1]> = {}) => montar(itens, { espacoId: 'fam', ctx: CTX(), importacaoId: 'imp', contas: [], categorias: [], series: [], destinos: { 'Banco A': { nova: 'corrente' }, Reserva: { nova: 'poupanca' } }, compartilhado: true, repetirFixas: true, hoje: '2026-12-10', ...mais });
+const preparar = (itens: Item[], mais: Partial<Parameters<typeof montar>[1]> = {}) => montar(itens, { espacoId: 'fam', ctx: CTX(), importacaoId: 'imp', contas: [], categorias: [], series: [], destinos: { 'Banco A': { nova: 'corrente' }, Reserva: { nova: 'poupanca' } }, repetirFixas: true, hoje: '2026-12-10', ...mais });
 
 test('importar de novo não repete, e compras iguais no mesmo dia continuam sendo duas', () => {
   const a = marcar(combinar(EXTRATO, DESPESAS)), b = marcar(combinar(EXTRATO, DESPESAS));

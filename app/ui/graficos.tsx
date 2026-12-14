@@ -137,8 +137,19 @@ export function Fluxo({ meses, altura = 210, atual }: { meses: MesFluxo[]; altur
 export const Legenda = ({ itens }: { itens: [string, string][] }) => <ul className="mt-2 flex justify-center gap-5 text-[13px] text-fraco">{itens.map(([n, c]) => <li key={n} className="flex items-center gap-1.5"><i className="size-2.5 rounded-full" style={{ background: c }} />{n}</li>)}</ul>;
 
 /** Barra de utilização. Passou do limite, fica vermelha. `marco` desenha a linha de hoje. */
-export function Progresso({ parte, previsto, cor, rotulo, className, marco }: { parte: number; previsto?: number; cor: string; rotulo: string; className?: string; marco?: number }) {
+/** `partes`: o já pago dividido por pessoa, cada pedaço na cor dela (orçamento de mais de uma pessoa). */
+export function Progresso({ parte, previsto, cor, rotulo, className, marco, partes }: { parte: number; previsto?: number; cor: string; rotulo: string; className?: string; marco?: number; partes?: { cor: string; parte: number }[] }) {
   const pc = (x: number) => `${Math.min(100, Math.max(0, x * 100))}%`;
+  if (partes && partes.length > 1 && parte <= 1) {
+    let antes = 0;
+    return (
+      <div role="meter" aria-label={rotulo} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.max(0, parte) * 100)} aria-valuetext={porcento(parte)} className={cx('relative h-2.5 w-full overflow-hidden rounded-full bg-linha', className)}>
+        {previsto !== undefined && previsto > parte && <i className="absolute inset-y-0 left-0 rounded-full bg-fraco opacity-25" style={{ width: pc(previsto) }} />}
+        {partes.map((p, i) => { const l = antes; antes += p.parte; return <i key={i} className="absolute inset-y-0 border-r-2 border-papel last:border-0" style={{ left: pc(l), width: pc(p.parte), background: p.cor }} />; })}
+        {marco !== undefined && <i aria-hidden="true" className="absolute -inset-y-1 w-0.5 rounded-full bg-fraco/60" style={{ left: pc(marco) }} />}
+      </div>
+    );
+  }
   return (
     <div role="meter" aria-label={rotulo} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, Math.max(0, parte)) * 100)} aria-valuetext={porcento(parte)} className={cx('relative h-2.5 w-full rounded-full bg-linha', className)}>
       {previsto !== undefined && previsto > parte && <i className="absolute inset-y-0 left-0 rounded-full opacity-35" style={{ width: pc(previsto), background: cor }} />}

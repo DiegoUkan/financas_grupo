@@ -33,8 +33,6 @@ export function moverConta(conta: Conta, destino: { id: string; contas: Conta[];
   const cartoes = de.contas.filter((c) => c.conta_pagamento_id === conta.id), metas = de.metas.filter((m) => m.conta_id === conta.id);
   const lancamentos = ls.map((l) => ({ ...l, espaco_id, categoria_id: levar(l.categoria_id) })), seriesLa = series.map((s) => ({ ...s, espaco_id, categoria_id: levar(s.categoria_id) }));
   const nova: Conta = { ...conta, espaco_id, no_total: noTotal, ordem: destino.contas.length, conta_pagamento_id: destino.contas.some((c) => c.id === conta.conta_pagamento_id) ? conta.conta_pagamento_id : null };
-  // Uma transferência que se repete precisa das duas contas no mesmo espaço para continuar sendo criada.
-  const presa = de.series.find((s) => s.ativa && s.lancamento_tipo === 'transferencia' && (s.conta_id === conta.id || s.conta_destino_id === conta.id)), outra = presa && de.contas.find((c) => c.id === (presa.conta_id === conta.id ? presa.conta_destino_id : presa.conta_id));
   const gravar = (acao: 'criar' | 'atualizar', tabela: Operacao['tabela'], linhas: object[]) => linhas.map((linha) => ({ acao, tabela, linha }) as unknown as Operacao);
   return {
     ops: [
@@ -42,6 +40,7 @@ export function moverConta(conta: Conta, destino: { id: string; contas: Conta[];
       ...gravar('atualizar', 'metas', metas.map((m) => ({ ...m, conta_id: null }))), ...gravar('atualizar', 'series', seriesLa), ...gravar('atualizar', 'contas', [...cartoes.map((c) => ({ ...c, conta_pagamento_id: null })), nova]),
     ],
     lancamentos: ls.length, repeticoes: series.filter((s) => s.ativa).length, categorias: novas, transferencias: ls.filter((l) => l.grupo_id && l.grupo_tipo !== 'divisao').length, cartoes, metas,
-    impedimento: presa ? `A transferência fixa "${presa.descricao}" ${outra ? `com ${outra.nome} ` : ''}precisa das duas contas no mesmo espaço. Encerre essa repetição antes de mover.` : null,
+    // A transferência fixa entre espaços continua: quem pode mexer nos dois gera os próximos meses.
+    impedimento: null,
   };
 }

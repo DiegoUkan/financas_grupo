@@ -8,11 +8,14 @@ import { nativo } from '../dados/aparelho.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { compartilhar, podeCompartilhar } from '../dados/sistema.ts';
 import { useConfigIa } from '../dados/conversa.ts';
-import type { ConfigIa, NivelToken, TokenIa } from '../dados/servidor.ts';
+import { CORES_PESSOA, type ConfigIa, type Membro, type NivelToken, type TokenIa } from '../dados/servidor.ts';
+import type { Espaco, Nivel } from '../../dominio/tipos.ts';
+import { oQueImpede } from '../../dominio/visao.ts';
+import { nomeDaCor } from '../ui/nomes.ts';
 import { Chave, Escolha, Texto } from '../ui/Campos.tsx';
 import { Icone, type NomeIcone } from '../ui/Icone.tsx';
 import { Confirmar, Janela } from '../ui/Janela.tsx';
-import { Botao, Cartao, cx, Erro, Etiqueta, Fichas, Ossos } from '../ui/pecas.tsx';
+import { Botao, Cartao, cx, Erro, Etiqueta, Fichas, MenuMais, Ossos } from '../ui/pecas.tsx';
 
 /** Endereço do site. No app do Android só existe se foi informado ao montar. */
 const SITE = (import.meta.env['VITE_ENDERECO_DO_APP'] as string | undefined)?.replace(/\/+$/, '') ?? (nativo ? null : location.origin);
@@ -45,8 +48,8 @@ function Aparencia() {
 }
 
 function Convidar({ aoFechar }: { aoFechar: () => void }) {
-  const s = useServidor(), { espaco } = useSessao(), [email, setEmail] = useState(''), [onde, setOnde] = useState<'junto' | 'separado'>('junto'), [tentou, setTentou] = useState(false), valido = /^\S+@\S+\.\S+$/.test(email.trim());
-  const criar = useMutation({ mutationFn: () => s.convites.criar(espaco.id, email.trim(), onde === 'separado') }), link = criar.data && `${SITE}/convite#${encodeURIComponent(criar.data.codigo)}`;
+  const s = useServidor(), { familia } = useSessao(), [email, setEmail] = useState(''), [onde, setOnde] = useState<'junto' | 'separado'>('junto'), [tentou, setTentou] = useState(false), valido = /^\S+@\S+\.\S+$/.test(email.trim());
+  const criar = useMutation({ mutationFn: () => s.convites.criar(familia, email.trim(), onde === 'separado') }), link = criar.data && `${SITE}/convite#${encodeURIComponent(criar.data.codigo)}`;
   const copiarLink = () => copiar(link!, 'Link copiado');
   if (!SITE) return <Janela titulo="Convidar pessoa" aoFechar={aoFechar} rodape={<Botao onClick={aoFechar}>Entendi</Botao>}><p className="text-pretty">Para convidar, abra o Finanças pelo navegador. O link do convite precisa do endereço do site.</p></Janela>;
   if (link) return (
@@ -59,32 +62,134 @@ function Convidar({ aoFechar }: { aoFechar: () => void }) {
   return (
     <Janela titulo="Convidar pessoa" aoFechar={aoFechar} aoEnviar={() => { setTentou(true); if (valido) criar.mutate(); }} rodape={<><Botao variante="texto" onClick={aoFechar}>Cancelar</Botao><Botao type="submit" ocupado={criar.isPending}>Criar convite</Botao></>}>
       <Texto data-foco rotulo="E-mail da pessoa" type="email" autoCapitalize="none" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} erro={tentou && !valido ? 'Informe um e-mail válido.' : null} />
-      <Opcoes rotulo="O que ela vai ver" valor={onde} mudar={setOnde} itens={[{ id: 'junto', nome: `Entrar no espaço ${espaco.nome}`, texto: 'Vê e muda as contas compartilhadas. Suas contas pessoais continuam só suas.', icone: 'group' }, { id: 'separado', nome: 'Ter um espaço separado', texto: 'Ganha um lugar só dela. Uma não vê nada da outra.', icone: 'lock' }]} />
+      <Opcoes rotulo="Como ela entra" valor={onde} mudar={setOnde} itens={[{ id: 'junto', nome: 'Na família', texto: 'Cria o próprio espaço e usa as mesmas categorias. Depois cada um escolhe o que dividir.', icone: 'group' }, { id: 'separado', nome: 'Separada', texto: 'Começa do zero, num lugar só dela. Ninguém vê nada do outro.', icone: 'lock' }]} />
       <Erro erro={criar.error} />
     </Janela>
   );
 }
 
-function Pessoas() {
-  const s = useServidor(), { espaco, pessoa } = useSessao(), [convidar, setConvidar] = useState(false), membros = useQuery({ queryKey: ['membros', espaco.id], queryFn: () => s.convites.membros(espaco.id), staleTime: 5 * 60_000 }), dono = membros.data?.find((m) => m.id === pessoa.id)?.dono;
+/** A família: quem faz parte, a cor de cada um e o convite. */
+function Familia() {
+  const s = useServidor(), cache = useQueryClient(), { pessoa, gente, familia, espacos, podeMexer, corDe } = useSessao(), [convidar, setConvidar] = useState(false), temFamilia = espacos.some((e) => e.familia);
+  const lista = gente.length ? gente : [{ id: pessoa.id, nome: pessoa.nome, cor: corDe(pessoa.id) }];
+  const cor = useMutation({ mutationFn: (c: string) => s.salvarCor(familia, pessoa, c), onSuccess: () => cache.invalidateQueries({ queryKey: ['espacos'] }), onError: (e) => toast.error(e.message) });
   return (
-    <Cartao titulo="Pessoas" sub={`Espaço ${espaco.nome}`} acoes={dono && <Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setConvidar(true)}>Convidar</Botao>}>
-      {membros.isPending ? <Ossos linhas={2} /> : membros.error && !membros.data ? <Erro erro={membros.error} tentar={() => membros.refetch()} /> : (
-        <ul>{membros.data!.map((m) => <li key={m.id} className="flex min-h-15 items-center gap-3 border-b border-linha/70 last:border-0"><Avatar nome={m.nome || m.email || '?'} className="size-10" /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{m.nome || 'Sem nome'}{m.id === pessoa.id && ' (você)'}</span><span className="block truncate text-[13.5px] text-fraco">{m.email}</span></span>{m.dono && <Etiqueta>Administra</Etiqueta>}</li>)}</ul>
-      )}
-      {membros.data && !dono && <p className="pt-2 text-sm text-fraco">Só quem administra pode convidar.</p>}
+    <Cartao titulo="Família" sub="Cada pessoa tem uma cor. Ela marca o que é de quem quando os espaços aparecem somados." acoes={podeMexer(familia) && <Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setConvidar(true)}>Convidar</Botao>}>
+      <ul>{lista.map((g) => (
+        <li key={g.id} className="flex flex-col gap-2 border-b border-linha/70 py-2.5 last:border-0">
+          <div className="flex items-center gap-3"><span className="relative"><Avatar nome={g.nome} className="size-10" /><i className="absolute -right-0.5 -bottom-0.5 size-3.5 rounded-full ring-2 ring-papel" style={{ background: g.cor }} /></span><span className="min-w-0 flex-1 truncate font-medium">{g.nome}{g.id === pessoa.id && ' (você)'}</span></div>
+          {g.id === pessoa.id && temFamilia && <div role="radiogroup" aria-label="Sua cor" className="flex flex-wrap gap-2 pl-13">{CORES_PESSOA.map((c) => <button key={c} type="button" role="radio" aria-checked={c === g.cor} aria-label={nomeDaCor(c)} title={nomeDaCor(c)} disabled={cor.isPending} onClick={() => cor.mutate(c)} style={{ background: c }} className="size-8 rounded-full ring-offset-2 ring-offset-papel aria-checked:ring-2 aria-checked:ring-azul" />)}</div>}
+        </li>
+      ))}</ul>
       {convidar && <Convidar aoFechar={() => setConvidar(false)} />}
+    </Cartao>
+  );
+}
+
+/** Os espaços que abrem marcados. O seletor do topo muda só por agora; aqui fica guardado, em todos os aparelhos. */
+function VisaoPadrao() {
+  const s = useServidor(), cache = useQueryClient(), { espacos, padrao, marcar, nomeDe, corDe } = useSessao(), [sel, setSel] = useState(padrao), { hash } = useLocation();
+  const mudou = sel.length !== padrao.length || sel.some((x) => !padrao.includes(x));
+  const salvar = useMutation({ mutationFn: () => s.salvarVisao(sel), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['pessoa'] }); marcar(sel); toast.success('Visão padrão salva'); }, onError: (e) => toast.error(e.message) });
+  useEffect(() => { if (hash === '#visao') document.getElementById('visao')?.scrollIntoView({ block: 'start' }); }, [hash]);
+  if (espacos.length < 2) return null;
+  return (
+    <div id="visao" className="scroll-mt-20">
+      <Cartao titulo="Visão padrão" sub="Os espaços que já abrem somados quando você entra. Para ver outros só por agora, use o seletor no topo ou no menu.">
+        <div className="flex flex-wrap gap-1.5">{espacos.map((e) => { const marcado = sel.includes(e.id); return (
+          <button key={e.id} type="button" aria-pressed={marcado} disabled={marcado && sel.length === 1} onClick={() => setSel(marcado ? sel.filter((x) => x !== e.id) : [...sel, e.id])} className="flex min-h-11 items-center gap-2 rounded-full border border-linha px-3.5 text-sm font-medium text-fraco aria-pressed:border-azul aria-pressed:bg-azul-leve aria-pressed:text-azul-forte">
+            <span className={cx('grid size-4.5 place-items-center rounded-full', !marcado && 'border-2')} style={marcado ? { background: corDe(e.dono) } : { borderColor: corDe(e.dono) }}>{marcado && <Icone nome="check" className="size-3.5 text-white" />}</span>{nomeDe(e.id)}
+          </button>
+        ); })}</div>
+        <div className="flex justify-end pt-3"><Botao disabled={!mudou} ocupado={salvar.isPending} onClick={() => salvar.mutate()}>Salvar padrão</Botao></div>
+      </Cartao>
+    </div>
+  );
+}
+
+const NIVEL: Record<Exclude<Nivel, 'dono'>, string> = { ver: 'Só ver', mexer: 'Pode mexer' };
+
+/** Com quem o espaço é dividido. Só o dono muda; dividir mostra tudo do espaço para a pessoa. */
+function Divisao({ e }: { e: Espaco }) {
+  const s = useServidor(), cache = useQueryClient(), { pessoa, gente, espacos } = useSessao(), [janela, setJanela] = useState<'dividir' | 'renomear' | 'excluir' | Membro | null>(null), [nome, setNome] = useState(e.nome), [quem, setQuem] = useState<string | null>(null), [nivel, setNivel] = useState<'ver' | 'mexer'>('ver');
+  const membros = useQuery({ queryKey: ['membros', e.id], queryFn: () => s.convites.membros(e.id), staleTime: 5 * 60_000 }), outros = (membros.data ?? []).filter((m) => m.id !== pessoa.id), livres = gente.filter((g) => g.id !== pessoa.id && !outros.some((m) => m.id === g.id));
+  const depois = async (aviso: string) => { await Promise.all([cache.invalidateQueries({ queryKey: ['membros', e.id] }), cache.invalidateQueries({ queryKey: ['espacos'] })]); setJanela(null); toast.success(aviso); };
+  const dividir = useMutation({ mutationFn: () => s.divisao.dividir(e.id, quem!, nivel), onSuccess: () => depois('Espaço dividido') });
+  const mudar = useMutation({ mutationFn: ({ m, n }: { m: Membro; n: 'ver' | 'mexer' }) => s.divisao.mudar(e.id, m.membro, n), onSuccess: () => depois('Alteração salva'), onError: (x) => toast.error(x.message) });
+  const tirar = useMutation({ mutationFn: (m: Membro) => s.divisao.tirar(e.id, m.membro), onSuccess: () => depois('A pessoa não vê mais este espaço') });
+  const renomear = useMutation({ mutationFn: () => s.renomearEspaco(e.id, nome.trim()), onSuccess: () => depois('Nome salvo') });
+  return (
+    <li className="border-b border-linha/70 py-2 last:border-0">
+      <div className="flex min-h-11 items-center gap-3"><Icone nome="group" className="size-5.5 text-fraco" /><span className="min-w-0 flex-1 truncate font-medium">{e.nome}</span>
+        <MenuMais rotulo={`Opções de ${e.nome}`} itens={[{ nome: 'Renomear', icone: 'edit', acao: () => setJanela('renomear') }, livres.length > 0 && { nome: 'Dividir com alguém', icone: 'group', acao: () => { setQuem(livres[0]!.id); setJanela('dividir'); } }, espacos.length > 1 && 'linha', espacos.length > 1 && { nome: 'Excluir espaço', icone: 'delete', perigo: true, acao: () => setJanela('excluir') }]} />
+      </div>
+      {membros.isPending ? <Ossos linhas={1} /> : !outros.length ? <p className="pb-1 pl-8.5 text-[13.5px] text-fraco">Só você vê.</p> : (
+        <ul className="pl-8.5">{outros.map((m) => (
+          <li key={m.membro} className="flex min-h-11 items-center gap-2">
+            <span className="min-w-0 flex-1 truncate text-[14.5px]">{m.nome || m.email}</span>
+            {m.nivel === 'dono' ? <Etiqueta>Criou o espaço</Etiqueta> : <>
+              <Fichas<'ver' | 'mexer'> rotulo={`O que ${m.nome} pode fazer`} valor={m.nivel} mudar={(n) => mudar.mutate({ m, n })} itens={[{ id: 'ver', nome: NIVEL.ver }, { id: 'mexer', nome: NIVEL.mexer }]} />
+              <Botao variante="texto" className="px-2 text-sm text-vermelho" onClick={() => setJanela(m)}>Tirar</Botao>
+            </>}
+          </li>
+        ))}</ul>
+      )}
+      {janela === 'renomear' && <Janela titulo="Renomear espaço" aoFechar={() => setJanela(null)} aoEnviar={() => nome.trim() && renomear.mutate()} rodape={<><Botao variante="texto" onClick={() => setJanela(null)}>Cancelar</Botao><Botao type="submit" disabled={!nome.trim()} ocupado={renomear.isPending}>Salvar</Botao></>}><Texto data-foco rotulo="Nome" maxLength={60} value={nome} onChange={(x) => setNome(x.target.value)} /><Erro erro={renomear.error} /></Janela>}
+      {janela === 'dividir' && <Janela titulo={`Dividir ${e.nome}`} aoFechar={() => setJanela(null)} aoEnviar={() => quem && dividir.mutate()} rodape={<><Botao variante="texto" onClick={() => setJanela(null)}>Cancelar</Botao><Botao type="submit" ocupado={dividir.isPending}>Dividir</Botao></>}>
+        <Escolha simples rotulo="Com quem" valor={quem} mudar={setQuem} opcoes={livres.map((g) => ({ id: g.id, nome: g.nome }))} />
+        <Opcoes rotulo="O que a pessoa pode fazer" valor={nivel} mudar={setNivel} itens={[{ id: 'ver', nome: NIVEL.ver, texto: 'Vê as contas e os lançamentos e pode somar com os dela. Não muda nada.', icone: 'visibility' }, { id: 'mexer', nome: NIVEL.mexer, texto: 'Também lança, edita e exclui aqui.', icone: 'edit' }]} />
+        <p className="text-sm text-pretty text-fraco">Tudo que está no espaço vai junto. Dá para tirar a pessoa depois.</p>
+        <Erro erro={dividir.error} />
+      </Janela>}
+      {janela === 'excluir' && <ExcluirEspaco e={e} outros={outros.length} aoFechar={() => setJanela(null)} />}
+      {janela && typeof janela === 'object' && <Confirmar titulo={`Tirar ${janela.nome} de ${e.nome}?`} acao="Tirar" ocupado={tirar.isPending} aoFechar={() => setJanela(null)} aoConfirmar={() => tirar.mutate(janela)}>A pessoa deixa de ver este espaço. Nada do que está nele é apagado.<Erro erro={tirar.error} /></Confirmar>}
+    </li>
+  );
+}
+
+/** Só sai o espaço vazio: antes de confirmar, confere o que tem nele e diz o que falta tirar. */
+function ExcluirEspaco({ e, outros, aoFechar }: { e: Espaco; outros: number; aoFechar: () => void }) {
+  const s = useServidor(), cache = useQueryClient(), { pessoa, familia, vendo, marcar } = useSessao();
+  const tem = useQuery({ queryKey: ['vazio', e.id], queryFn: () => s.oQueTem(e.id), staleTime: 0, gcTime: 0 }), falta = tem.data && oQueImpede(tem.data);
+  const excluir = useMutation({
+    mutationFn: async () => { await s.excluirEspaco(e.id, familia); if (pessoa.visao.includes(e.id)) await s.salvarVisao(pessoa.visao.filter((x) => x !== e.id)); },
+    onSuccess: async () => { marcar(vendo.map((x) => x.id).filter((x) => x !== e.id)); await Promise.all([cache.invalidateQueries({ queryKey: ['espacos'] }), cache.invalidateQueries({ queryKey: ['pessoa'] })]); aoFechar(); toast.success(`Espaço ${e.nome} excluído`); },
+  });
+  if (!tem.data) return <Janela titulo={`Excluir ${e.nome}`} aoFechar={aoFechar}>{tem.error ? <Erro erro={tem.error} tentar={() => { void tem.refetch(); }} /> : <Ossos linhas={2} />}</Janela>;
+  if (falta) return (
+    <Janela titulo={`${e.nome} ainda não está vazio`} aoFechar={aoFechar} rodape={<Botao onClick={aoFechar}>Entendi</Botao>}>
+      <p className="text-pretty">Ele tem {falta}. Para excluir, mova as contas para outro espaço (em Contas, no menu de cada conta) ou exclua o que está nele.</p>
+    </Janela>
+  );
+  return (
+    <Confirmar titulo={`Excluir ${e.nome}?`} acao="Excluir espaço" ocupado={excluir.isPending} aoFechar={aoFechar} aoConfirmar={() => excluir.mutate()}>
+      O espaço está vazio.{outros > 0 && ` ${outros === 1 ? 'A pessoa com quem ele está dividido deixa' : 'As pessoas com quem ele está dividido deixam'} de vê-lo.`} As categorias que só apareciam nele vão para as arquivadas. Não dá para desfazer.
+      <Erro erro={excluir.error} />
+    </Confirmar>
+  );
+}
+
+function Espacos() {
+  const { pessoa, espacos, nomeDe, corDe } = useSessao(), [novo, setNovo] = useState(false), meus = espacos.filter((e) => e.dono === pessoa.id), deOutros = espacos.filter((e) => e.dono !== pessoa.id);
+  return (
+    <Cartao titulo="Seus espaços" sub="Cada espaço tem as contas dele. Você escolhe com quem dividir." acoes={<Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setNovo(true)}>Novo espaço</Botao>}>
+      <ul>{meus.map((e) => <Divisao key={e.id} e={e} />)}</ul>
+      {deOutros.length > 0 && <>
+        <h3 className="mt-4 mb-1 text-[13.5px] font-medium text-fraco">Divididos com você</h3>
+        <ul>{deOutros.map((e) => <li key={e.id} className="flex min-h-12 items-center gap-3 border-b border-linha/70 last:border-0"><i className="mx-1.5 size-2.5 rounded-full" style={{ background: corDe(e.dono) }} /><span className="min-w-0 flex-1 truncate">{nomeDe(e.id)}</span><Etiqueta icone={e.nivel === 'ver' ? 'visibility' : 'edit'}>{e.nivel === 'ver' ? 'Só ver' : 'Pode mexer'}</Etiqueta></li>)}</ul>
+      </>}
+      {novo && <NovoEspaco aoFechar={() => setNovo(false)} />}
     </Cartao>
   );
 }
 
 const SERVICOS = [['OpenAI', 'https://api.openai.com/v1'], ['OpenRouter', 'https://openrouter.ai/api/v1'], ['Gemini', 'https://generativelanguage.googleapis.com/v1beta/openai'], ['Groq', 'https://api.groq.com/openai/v1']] as const;
 function FormIa({ c }: { c: ConfigIa }) {
-  const s = useServidor(), { espaco } = useSessao(), cache = useQueryClient(), [url, setUrl] = useState(c.url), [chave, setChave] = useState(''), [modelo, setModelo] = useState(c.modelo), [liberdade, setLiberdade] = useState(c.liberdade), [desligar, setDesligar] = useState(false), [tentou, setTentou] = useState(false);
-  const guardada = c.temChave && url.trim().replace(/\/+$/, '') === c.url, atualizar = () => cache.invalidateQueries({ queryKey: ['ia', espaco.id] }), dados = () => ({ url: url.trim(), ...(chave.trim() ? { chave: chave.trim() } : {}) });
-  const buscar = useMutation({ mutationFn: () => s.ia.modelos(espaco.id, dados()), onSuccess: (r) => { setUrl(r.url); if (modelo && !r.modelos.includes(modelo)) setModelo(null); } });
-  const salvar = useMutation({ mutationFn: () => s.ia.salvar(espaco.id, { ...dados(), modelo: modelo!, liberdade }), onSuccess: async () => { setChave(''); await atualizar(); toast.success('Assistente configurado'); } });
-  const sair = useMutation({ mutationFn: () => s.ia.desligar(espaco.id), onSuccess: async () => { await atualizar(); toast.success('Assistente desligado'); }, onError: (e) => toast.error(e.message), onSettled: () => setDesligar(false) });
+  const s = useServidor(), { familia } = useSessao(), cache = useQueryClient(), [url, setUrl] = useState(c.url), [chave, setChave] = useState(''), [modelo, setModelo] = useState(c.modelo), [liberdade, setLiberdade] = useState(c.liberdade), [desligar, setDesligar] = useState(false), [tentou, setTentou] = useState(false);
+  const guardada = c.temChave && url.trim().replace(/\/+$/, '') === c.url, atualizar = () => cache.invalidateQueries({ queryKey: ['ia', familia] }), dados = () => ({ url: url.trim(), ...(chave.trim() ? { chave: chave.trim() } : {}) });
+  const buscar = useMutation({ mutationFn: () => s.ia.modelos(familia, dados()), onSuccess: (r) => { setUrl(r.url); if (modelo && !r.modelos.includes(modelo)) setModelo(null); } });
+  const salvar = useMutation({ mutationFn: () => s.ia.salvar(familia, { ...dados(), modelo: modelo!, liberdade }), onSuccess: async () => { setChave(''); await atualizar(); toast.success('Assistente configurado'); } });
+  const sair = useMutation({ mutationFn: () => s.ia.desligar(familia), onSuccess: async () => { await atualizar(); toast.success('Assistente desligado'); }, onError: (e) => toast.error(e.message), onSettled: () => setDesligar(false) });
   const modelos = [...new Set([...(modelo ? [modelo] : []), ...(buscar.data?.modelos ?? [])])], mudou = url !== c.url || !!chave || modelo !== c.modelo || liberdade !== c.liberdade;
   return (
     <form noValidate onSubmit={(e) => { e.preventDefault(); setTentou(true); if (url.trim() && modelo) salvar.mutate(); }} className="flex flex-col gap-5">
@@ -115,7 +220,7 @@ function Assistente() {
   return (
     <div id="ia" className="scroll-mt-20">
       <Cartao titulo="Assistente de IA" acoes={c && <span className="pr-2"><Etiqueta tom={c.modelo ? 'verde' : 'neutro'}>{c.modelo ? 'Ligado' : 'Desligado'}</Etiqueta></span>}>
-        {q.isPending ? <Ossos linhas={4} /> : q.error && !c ? <Erro erro={q.error} tentar={() => q.refetch()} /> : c!.podeMudar ? <FormIa key={`${c!.url}${c!.modelo}`} c={c!} /> : <p className="text-pretty text-fraco">{c!.modelo ? `Usando o modelo ${c!.modelo}. ` : ''}Só quem administra o espaço pode mudar a IA.</p>}
+        {q.isPending ? <Ossos linhas={4} /> : q.error && !c ? <Erro erro={q.error} tentar={() => q.refetch()} /> : c!.podeMudar ? <FormIa key={`${c!.url}${c!.modelo}`} c={c!} /> : <p className="text-pretty text-fraco">{c!.modelo ? `Usando o modelo ${c!.modelo}. ` : ''}Só quem criou a família pode mudar a IA.</p>}
       </Cartao>
     </div>
   );
@@ -133,8 +238,8 @@ const comoLigar = (p: Programa, url: string, token: string) => p === 'claude' ? 
 const ONDE: Record<Programa, string> = { claude: 'Cole no terminal.', codex: 'Cole no fim do arquivo .codex/config.toml, na sua pasta de usuário.', outra: 'Cole na configuração de MCP do programa. Ele precisa aceitar servidor HTTP com cabeçalho.' };
 
 function NovoToken({ aoFechar }: { aoFechar: () => void }) {
-  const s = useServidor(), { espaco } = useSessao(), cache = useQueryClient(), [nome, setNome] = useState(''), [nivel, setNivel] = useState<NivelToken>('lancar'), [programa, setPrograma] = useState<Programa>('claude'), [tentou, setTentou] = useState(false);
-  const criar = useMutation({ mutationFn: () => s.tokens.criar(espaco.id, nome.trim(), nivel), onSuccess: () => cache.invalidateQueries({ queryKey: ['tokens', espaco.id] }) });
+  const s = useServidor(), { familia } = useSessao(), cache = useQueryClient(), [nome, setNome] = useState(''), [nivel, setNivel] = useState<NivelToken>('lancar'), [programa, setPrograma] = useState<Programa>('claude'), [tentou, setTentou] = useState(false);
+  const criar = useMutation({ mutationFn: () => s.tokens.criar(familia, nome.trim(), nivel), onSuccess: () => cache.invalidateQueries({ queryKey: ['tokens', familia] }) });
   if (criar.data) {
     const t = comoLigar(programa, `${SITE}/mcp`, criar.data.token);
     return (
@@ -150,15 +255,15 @@ function NovoToken({ aoFechar }: { aoFechar: () => void }) {
     <Janela titulo="Novo token" aoFechar={aoFechar} aoEnviar={() => { setTentou(true); if (nome.trim()) criar.mutate(); }} rodape={<><Botao variante="texto" onClick={aoFechar}>Cancelar</Botao><Botao type="submit" ocupado={criar.isPending}>Criar token</Botao></>}>
       <Texto data-foco rotulo="Nome" placeholder="Claude Code do notebook" maxLength={60} value={nome} onChange={(e) => setNome(e.target.value)} erro={tentou && !nome.trim() ? 'Dê um nome para reconhecer depois.' : null} />
       <Opcoes rotulo="O que ele pode fazer" valor={nivel} mudar={setNivel} itens={NIVEIS} />
-      <p className="text-sm text-pretty text-fraco">Vale só para o espaço {espaco.nome}. O que a IA consultar é enviado ao serviço dela.</p>
+      <p className="text-sm text-pretty text-fraco">A IA age em seu nome, nos espaços que você vê. Sem dizer quais, usa a sua visão padrão. O que ela consultar é enviado ao serviço dela.</p>
       <Erro erro={criar.error} />
     </Janela>
   );
 }
 
 function OutrasIas() {
-  const s = useServidor(), { espaco } = useSessao(), cache = useQueryClient(), [novo, setNovo] = useState(false), [fora, setFora] = useState<TokenIa | null>(null), q = useQuery({ queryKey: ['tokens', espaco.id], queryFn: () => s.tokens.listar(espaco.id), retry: false }), dia = (d: string) => new Date(d).toLocaleDateString('pt-BR');
-  const cancelar = useMutation({ mutationFn: (id: string) => s.tokens.cancelar(espaco.id, id), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['tokens', espaco.id] }); toast.success('Token cancelado'); }, onError: (e) => toast.error(e.message), onSettled: () => setFora(null) });
+  const s = useServidor(), { familia } = useSessao(), cache = useQueryClient(), [novo, setNovo] = useState(false), [fora, setFora] = useState<TokenIa | null>(null), q = useQuery({ queryKey: ['tokens', familia], queryFn: () => s.tokens.listar(familia), retry: false }), dia = (d: string) => new Date(d).toLocaleDateString('pt-BR');
+  const cancelar = useMutation({ mutationFn: (id: string) => s.tokens.cancelar(familia, id), onSuccess: async () => { await cache.invalidateQueries({ queryKey: ['tokens', familia] }); toast.success('Token cancelado'); }, onError: (e) => toast.error(e.message), onSettled: () => setFora(null) });
   return (
     <Cartao titulo="Usar com outras IAs" sub="Claude Code, Codex e outras que aceitam MCP" acoes={SITE && q.data && <Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setNovo(true)}>Novo token</Botao>}>
       {!SITE ? <p className="text-pretty text-fraco">Para criar um token, abra o Finanças pelo navegador.</p> : q.isPending ? <Ossos linhas={2} /> : q.error && !q.data ? <Erro erro={q.error} tentar={() => q.refetch()} /> : !q.data!.length ? <p className="text-pretty text-fraco">Crie um token para outra IA consultar e lançar nas suas finanças.</p> : (
@@ -171,14 +276,19 @@ function OutrasIas() {
 }
 
 function NovoEspaco({ aoFechar }: { aoFechar: () => void }) {
-  const s = useServidor(), cache = useQueryClient(), { trocarEspaco } = useSessao(), [nome, setNome] = useState('');
+  const s = useServidor(), cache = useQueryClient(), { pessoa, espacos, vendo, marcar } = useSessao(), [nome, setNome] = useState('');
   const criarEspaco = useMutation({
-    mutationFn: async () => { const [{ categoriasSugeridas }, { criar }] = await Promise.all([import('./Entrar.tsx'), import('../dados/servidor.ts')]), e = await s.criarEspaco(nome.trim()); await s.gravar(categoriasSugeridas(e.id).map((c) => criar('categorias', c))); return e; },
-    onSuccess: async (e) => { await cache.invalidateQueries({ queryKey: ['espacos'] }); trocarEspaco(e.id); toast.success(`Espaço ${e.nome} criado`); },
+    // As categorias são da família: um espaço novo usa as mesmas. Só a primeira família ganha as sugeridas.
+    mutationFn: async () => {
+      const e = await s.criarEspaco(nome.trim(), espacos.find((x) => x.familia)?.familia ?? null, pessoa), casa = e.familia ?? e.id;
+      if (!(await s.listar('categorias', [casa])).length) { const [{ categoriasSugeridas }, { criar }] = await Promise.all([import('./Entrar.tsx'), import('../dados/servidor.ts')]); await s.gravar(categoriasSugeridas(casa).map((c) => criar('categorias', c))); }
+      return e;
+    },
+    onSuccess: async (e) => { await cache.invalidateQueries({ queryKey: ['espacos'] }); marcar([...vendo.map((x) => x.id), e.id]); aoFechar(); toast.success(`Espaço ${e.nome} criado`); },
   });
   return (
     <Janela titulo="Novo espaço" aoFechar={aoFechar} aoEnviar={() => nome.trim() && criarEspaco.mutate()} rodape={<><Botao variante="texto" onClick={aoFechar}>Cancelar</Botao><Botao type="submit" disabled={!nome.trim()} ocupado={criarEspaco.isPending}>Criar espaço</Botao></>}>
-      <Texto data-foco rotulo="Nome" placeholder="Empresa, por exemplo" maxLength={60} value={nome} onChange={(e) => setNome(e.target.value)} dica="Contas, categorias e relatórios ficam separados dos outros espaços." />
+      <Texto data-foco rotulo="Nome" placeholder="Empresa, por exemplo" maxLength={60} value={nome} onChange={(e) => setNome(e.target.value)} dica="As contas ficam separadas. As categorias são as da família." />
       <Erro erro={criarEspaco.error} />
     </Janela>
   );
@@ -187,22 +297,20 @@ function NovoEspaco({ aoFechar }: { aoFechar: () => void }) {
 const Atalho = ({ para, icone, nome, texto }: { para: string; icone: NomeIcone; nome: string; texto: string }) => <Link to={para} className="-mx-2 flex min-h-15 items-center gap-3 rounded-2xl px-2 hover:bg-manso"><Icone nome={icone} className="size-5.5 text-fraco" /><span className="min-w-0 flex-1"><span className="block">{nome}</span><span className="block text-[13.5px] text-fraco">{texto}</span></span><Icone nome="chevron_right" className="size-5 text-fraco" /></Link>;
 
 export function Ajustes() {
-  const { pessoa, espacos, espaco, trocarEspaco } = useSessao(), sair = useSair(), [novo, setNovo] = useState(false);
+  const { pessoa } = useSessao(), sair = useSair();
   return (
     <Tela titulo="Ajustes" semMes semNovo>
       <div className="grid items-start gap-3 md:gap-4 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3 md:gap-4">
           <Cartao><div className="flex items-center gap-3.5"><Avatar nome={pessoa.nome} className="size-14 text-xl" /><div className="min-w-0 flex-1"><h2 className="truncate text-lg font-semibold">{pessoa.nome}</h2><p className="truncate text-fraco">{pessoa.email}</p></div><Botao variante="texto" icone="logout" className="px-3 text-sm text-vermelho" onClick={() => { void sair(); }}>Sair</Botao></div></Cartao>
-          <Pessoas key={espaco.id} />
-          <Cartao titulo="Seus espaços" acoes={<Botao variante="texto" icone="add" className="px-3 text-sm" onClick={() => setNovo(true)}>Novo espaço</Botao>}>
-            <ul>{espacos.map((e) => <li key={e.id} className="border-b border-linha/70 last:border-0"><button type="button" aria-pressed={e.id === espaco.id} onClick={() => trocarEspaco(e.id)} className="flex min-h-13 w-full items-center gap-3 text-left"><Icone nome="group" className="size-5.5 text-fraco" /><span className="min-w-0 flex-1 truncate">{e.nome}</span>{e.id === espaco.id && <span className="flex items-center gap-1 text-sm text-azul-forte"><Icone nome="check" className="size-5" />Aberto</span>}</button></li>)}</ul>
-          </Cartao>
+          <VisaoPadrao />
+          <Espacos />
+          <Familia />
           <Aparencia />
           <Cartao titulo="Dados"><Atalho para="/importar" icone="upload" nome="Importar do Minhas Finanças" texto="Traga o histórico em CSV" /><Atalho para="/relatorios" icone="download" nome="Exportar" texto="Monte um relatório e baixe em planilha" /></Cartao>
         </div>
-        <div className="flex min-w-0 flex-col gap-3 md:gap-4"><Assistente /><OutrasIas key={espaco.id} /></div>
+        <div className="flex min-w-0 flex-col gap-3 md:gap-4"><Assistente /><OutrasIas /></div>
       </div>
-      {novo && <NovoEspaco aoFechar={() => setNovo(false)} />}
     </Tela>
   );
 }

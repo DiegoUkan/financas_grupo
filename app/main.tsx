@@ -19,8 +19,8 @@ import './estilo.css';
 async function servidor(): Promise<Servidor> {
   // No app publicado, DEV é false e a demonstração nem entra no pacote.
   if (import.meta.env.DEV && import.meta.env.MODE === 'demo') {
-    const [{ criarSimulado }, { ESPACOS, exemplo, PESSOA }] = await Promise.all([import('./dados/simulado.ts'), import('./dados/exemplo.ts')]);
-    return criarSimulado(localStorage, { sessao: PESSOA, espacos: ESPACOS, ...exemplo() });
+    const [{ criarSimulado }, { MAPA, MEMBROS, exemplo, PESSOA }] = await Promise.all([import('./dados/simulado.ts'), import('./dados/exemplo.ts')]);
+    return criarSimulado(localStorage, { sessao: PESSOA, mapa: MAPA, membros: MEMBROS, ...exemplo() });
   }
   const { VITE_APPWRITE_ENDPOINT: endpoint, VITE_APPWRITE_PROJETO: projeto } = import.meta.env;
   if (!endpoint || !projeto) throw new Error('Faltam VITE_APPWRITE_ENDPOINT e VITE_APPWRITE_PROJETO no .env.local.');

@@ -3,16 +3,17 @@ import { somar } from '../../dominio/saldo.ts';
 import type { Lancamento, Operacao, Somas } from '../../dominio/tipos.ts';
 
 /**
- * Chaves: ['e', espaço, tabela] | ['l', espaço, 'periodo', de, ate, por] | ['l', espaço, 'pendentes', ate]
- *         ['l', espaço, 'somas', mes] | ['l', espaço, 'busca', termo]
+ * Chaves: ['e', espaços, tabela] | ['l', espaços, 'periodo', de, ate, por] | ['l', espaços, 'pendentes', ate]
+ *         ['l', espaços, 'somas', mes] | ['l', espaços, 'busca', termo]
+ * `espaços` são os ids separados por vírgula: a lista é dos espaços marcados (ou de todos, nas tabelas pequenas).
  */
 export type Chave = readonly unknown[];
 type ComId = { id: string };
 const idDe = (o: Operacao) => (o.acao === 'excluir' ? o.id : o.linha.id);
 
 export function aplicar(chave: Chave, dados: unknown, ops: Operacao[], antigos: Map<string, Lancamento>): unknown {
-  const [raiz, espaco, tipo, a, b, por] = chave as string[];
-  const minhas = ops.filter((o) => (raiz === 'e' ? o.tabela === tipo : o.tabela === 'lancamentos') && (o.acao === 'excluir' || o.linha.espaco_id === espaco));
+  const [raiz, espacos, tipo, a, b, por] = chave as string[], meus = new Set(String(espacos).split(','));
+  const minhas = ops.filter((o) => (raiz === 'e' ? o.tabela === tipo : o.tabela === 'lancamentos') && (o.acao === 'excluir' || meus.has(o.linha.espaco_id)));
   if (!dados || !minhas.length) return dados;
 
   if (raiz === 'l' && tipo === 'somas') {

@@ -1,18 +1,21 @@
 import { Account, AppwriteException, Client, ExecutionMethod, Functions, Permission, Query, Role, TablesDB, Teams } from 'appwrite';
 import { fimDoMes, hoje, inicioDoMes } from '../../dominio/mes.ts';
 import { pendenteDesde } from '../../dominio/saldo.ts';
-import type { Lancamento, Linhas, Operacao, Somas } from '../../dominio/tipos.ts';
+import type { Categoria, Espaco, Gente, Lancamento, Linhas, Operacao, Orcamento, Pessoa, Somas, Tabela } from '../../dominio/tipos.ts';
+import { oQueImpede, semOEspaco, TABELAS_DO_ESPACO } from '../../dominio/visao.ts';
 import type { MensagemIa } from './ferramentas.ts';
-import { ErroAmigavel, novoId, POR_GRAVACAO, SessaoExpirada, type ConfigIa, type Convite, type Servidor, type TokenIa } from './servidor.ts';
+import { CORES_PESSOA, ErroAmigavel, nivelDe, novoId, PAPEIS, POR_GRAVACAO, SessaoExpirada, type ConfigIa, type Convite, type Servidor, type TokenIa } from './servidor.ts';
 
 const databaseId = 'financas';
 const PAGINA = 500;
 
-/** Quem enxerga a linha também pode editar e excluir. Categoria é sempre do espaço todo. */
-export function permissoesDaLinha(l: { espaco_id: string; dono_id?: string; compartilhado?: boolean }): string[] {
-  const papel = l.dono_id === undefined || l.compartilhado ? Role.team(l.espaco_id) : Role.user(l.dono_id);
-  return [Permission.read(papel), Permission.update(papel), Permission.delete(papel)];
+/** Quem participa do espaço (ou da família) lê; quem pode mexer muda e exclui. */
+export function permissoesDaLinha(l: { espaco_id: string }): string[] {
+  return [Permission.read(Role.team(l.espaco_id)), Permission.update(Role.team(l.espaco_id, 'mexer')), Permission.delete(Role.team(l.espaco_id, 'mexer'))];
 }
+type Prefs = { tipo?: string; familia?: string; dono?: string };
+/** A primeira cor que ninguém da família usa. */
+export const corLivre = (usadas: string[], i = 0) => CORES_PESSOA.find((c) => !usadas.includes(c)) ?? CORES_PESSOA[i % CORES_PESSOA.length]!;
 
 function traduzir(e: unknown): Error {
   if (!(e instanceof AppwriteException)) return new ErroAmigavel('Sem conexão com o servidor. Confira a internet e tente de novo.');
@@ -34,7 +37,8 @@ const ler = <T>(r: Crua): T => {
   for (const [k, v] of Object.entries(r)) if (!k.startsWith('$')) l[k] = typeof v === 'bigint' ? Number(v) : v;
   return l as T;
 };
-const dados = ({ id: _, ...resto }: { id: string }) => resto;
+/** `externa` só existe na tela. */
+const dados = ({ id: _, externa: __, ...resto }: { id: string; externa?: unknown }) => resto;
 
 export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): Servidor {
   const cliente = new Client().setEndpoint(endpoint).setProject(projeto);
@@ -64,40 +68,93 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
       ultimo = rows[rows.length - 1]!.$id;
     }
   }
-  async function somaPorConta(espacoId: string, filtros: string[]): Promise<Record<string, number>> {
+  /** Só conta: uma linha basta para saber que o espaço não está vazio. */
+  async function contar(id: string): Promise<Partial<Record<Tabela, number>>> {
+    const r = await Promise.all(TABELAS_DO_ESPACO.map(async (tableId) => [tableId, (await db.listRows({ databaseId, tableId, queries: [Query.equal('espaco_id', id), Query.limit(1)] })).total] as const));
+    return Object.fromEntries(r.filter(([, n]) => n > 0));
+  }
+  async function somaPorConta(espacos: string[], filtros: string[]): Promise<Record<string, number>> {
+    if (!espacos.length) return {};
     const { rows } = await db.listRows({
       databaseId, tableId: 'lancamentos', total: false,
-      queries: [Query.equal('espaco_id', espacoId), ...filtros, Query.sum('valor', 'total'), Query.groupBy(['conta_id']), Query.limit(PAGINA)],
+      queries: [Query.equal('espaco_id', espacos), ...filtros, Query.sum('valor', 'total'), Query.groupBy(['conta_id']), Query.limit(PAGINA)],
     });
     return Object.fromEntries((rows as unknown as { conta_id: string; total: number | string | null }[]).map((r) => [r.conta_id, Number(r.total ?? 0)]));
   }
+  /** A linha da pessoa na família, com a cor dela. Cria na primeira vez. */
+  async function garantirPessoa(familia: string, p: Pessoa, cor?: string) {
+    const atual = await db.getRow({ databaseId, tableId: 'pessoas', rowId: p.id }).catch((e) => { if (e instanceof AppwriteException && e.code === 404) return null; throw e; });
+    if (atual && !cor && atual['familia_id'] === familia) return;
+    const usadas = atual ? [] : (await todas<Gente>('pessoas', [Query.equal('familia_id', familia)])).map((g) => g.cor);
+    const linha = { familia_id: familia, nome: p.nome.slice(0, 80), cor: cor ?? (atual?.['cor'] as string | undefined) ?? corLivre(usadas) };
+    const permissions = [Permission.read(Role.team(familia)), Permission.update(Role.user(p.id)), Permission.delete(Role.user(p.id))];
+    await (atual ? db.updateRow({ databaseId, tableId: 'pessoas', rowId: p.id, data: linha, permissions }) : db.createRow({ databaseId, tableId: 'pessoas', rowId: p.id, data: linha, permissions }));
+  }
+  const vazio = <T>(espacos: string[], f: () => Promise<T[]>) => (espacos.length ? f() : Promise.resolve([] as T[]));
 
   return {
     demonstracao: false,
     async pessoa() {
-      try { const u = await contaLogin.get(); return { id: u.$id, nome: u.name || u.email, email: u.email }; }
+      try { const u = await contaLogin.get(), visao = (u.prefs as { visao?: unknown }).visao; return { id: u.$id, nome: u.name || u.email, email: u.email, visao: Array.isArray(visao) ? visao.map(String) : [] }; }
       catch (e) { if (e instanceof AppwriteException && e.code === 401) return null; throw traduzir(e); }
     },
     entrar: (email, password) => tentar(async () => { await contaLogin.createEmailPasswordSession({ email, password }); }),
     sair: () => tentar(async () => { await contaLogin.deleteSession({ sessionId: 'current' }); }),
-    espacos: () => tentar(async () => (await times.list({ queries: [Query.limit(100)] })).teams.map((t) => ({ id: t.$id, nome: t.name }))),
-    criarEspaco: (nome) => tentar(async () => {
-      const t = await times.create({ teamId: novoId(), name: nome, roles: ['owner'] });
-      return { id: t.$id, nome: t.name };
+    mapa: (eu) => tentar(async () => {
+      const { teams } = await times.list({ queries: [Query.limit(100)] }), fam = teams.find((t) => (t.prefs as Prefs)?.tipo === 'familia'), lista = teams.filter((t) => t !== fam), familia = fam?.$id ?? null;
+      const participa = (teamId: string) => times.listMemberships({ teamId, queries: [Query.limit(100)] }).then((r) => r.memberships.filter((m) => m.confirm));
+      const [porEspaco, daFamilia, linhas] = await Promise.all([Promise.all(lista.map((t) => participa(t.$id))), familia ? participa(familia) : [], familia ? todas<Gente>('pessoas', [Query.equal('familia_id', familia)]) : []]);
+      const espacos: Espaco[] = lista.map((t, i) => {
+        const ms = porEspaco[i]!, p = (t.prefs ?? {}) as Prefs;
+        // Quem não é dono do time não vê o id dos outros (privacidade do Appwrite): o dono guardado no espaço vale primeiro.
+        return { id: t.$id, nome: t.name, familia: p.familia ?? null, dono: p.dono || ms.find((m) => m.roles.includes('owner'))?.userId || eu, nivel: nivelDe(ms.find((m) => m.userId === eu)?.roles ?? []) };
+      });
+      // Quem ainda não escolheu cor (ou não está na família) ganha uma que ninguém usa.
+      const nomes = new Map<string, string>();
+      for (const m of [...daFamilia, ...porEspaco.flat()]) if (m.userId && !nomes.has(m.userId)) nomes.set(m.userId, m.userName || m.userEmail || 'Pessoa');
+      const gente: Gente[] = linhas.map((g) => ({ id: g.id, nome: g.nome, cor: g.cor }));
+      for (const [id, nome] of nomes) if (!gente.some((g) => g.id === id)) gente.push({ id, nome, cor: corLivre(gente.map((g) => g.cor), gente.length) });
+      return { espacos, familia, gente };
     }),
-    listar: <T extends keyof Linhas>(tabela: T, e: string) => tentar(async () => {
-      const linhas = await todas<Linhas[T]>(tabela, [Query.equal('espaco_id', e)]);
+    criarEspaco: (nome, familia, pessoa) => tentar(async () => {
+      let f = familia;
+      if (!f) {
+        f = (await times.create({ teamId: novoId(), name: 'Família', roles: PAPEIS.dono })).$id;
+        await times.updatePrefs({ teamId: f, prefs: { tipo: 'familia' } });
+      }
+      const t = await times.create({ teamId: novoId(), name: nome, roles: PAPEIS.dono });
+      await times.updatePrefs({ teamId: t.$id, prefs: { familia: f, dono: pessoa.id } });
+      await garantirPessoa(f, pessoa);
+      return { id: t.$id, nome: t.name, familia: f, dono: pessoa.id, nivel: 'dono' as const };
+    }),
+    renomearEspaco: (id, nome) => tentar(async () => { await times.updateName({ teamId: id, name: nome }); }),
+    oQueTem: (id) => tentar(() => contar(id)),
+    excluirEspaco: (id, familia) => tentar(async () => {
+      const falta = oQueImpede(await contar(id));
+      if (falta) throw new ErroAmigavel(`O espaço ainda tem ${falta}. Mova ou exclua antes.`);
+      const [cats, orcs] = await Promise.all([todas<Categoria>('categorias', [Query.equal('espaco_id', familia)]), todas<Orcamento>('orcamentos', [Query.equal('espaco_id', familia)])]);
+      const ops = semOEspaco(id, cats.map((c) => ({ ...c, espacos: c.espacos ?? [] })), orcs.map((o) => ({ ...o, espacos: o.espacos ?? [] })));
+      for (let i = 0; i < ops.length; i += POR_GRAVACAO) { const lote = ops.slice(i, i + POR_GRAVACAO); await (lote.length === 1 ? uma(lote[0]!) : juntas(lote)); }
+      // Por último: se algo acima falhar, o espaço continua lá e dá para tentar de novo.
+      await times.delete({ teamId: id });
+    }),
+    salvarVisao: (ids) => tentar(async () => { const p = await contaLogin.getPrefs(); await contaLogin.updatePrefs({ prefs: { ...p, visao: ids } }); }),
+    salvarCor: (familia, pessoa, cor) => tentar(() => garantirPessoa(familia, pessoa, cor)),
+    listar: <T extends keyof Linhas>(tabela: T, e: string[]) => tentar(async () => {
+      const linhas = await vazio(e, () => todas<Linhas[T]>(tabela, [Query.equal('espaco_id', e)]));
       // Lista vazia volta do banco como null.
-      return tabela === 'orcamentos' ? linhas.map((l) => ({ ...l, categoria_ids: (l as Linhas['orcamentos']).categoria_ids ?? [] })) : linhas;
+      if (tabela === 'orcamentos') return linhas.map((l) => ({ ...l, categoria_ids: (l as Linhas['orcamentos']).categoria_ids ?? [], espacos: (l as Linhas['orcamentos']).espacos ?? [] }));
+      if (tabela === 'categorias') return linhas.map((l) => ({ ...l, espacos: (l as Linhas['categorias']).espacos ?? [], conferir: !!(l as Linhas['categorias']).conferir }));
+      return linhas;
     }),
-    lancamentos: (e, { de, ate, por = 'caixa_em' }) => lista([Query.equal('espaco_id', e), Query.between(por, de, ate), Query.orderDesc(por)]),
-    pendentes: (e, ate) => lista([Query.equal('espaco_id', e), Query.isNull('efetivado_em'), Query.lessThanEqual('vence_em', ate), Query.orderAsc('vence_em')]),
-    buscar: (e, termo) => tentar(async () => {
+    lancamentos: (e, { de, ate, por = 'caixa_em' }) => vazio(e, () => lista([Query.equal('espaco_id', e), Query.between(por, de, ate), Query.orderDesc(por)])),
+    pendentes: (e, ate) => vazio(e, () => lista([Query.equal('espaco_id', e), Query.isNull('efetivado_em'), Query.lessThanEqual('vence_em', ate), Query.orderAsc('vence_em')])),
+    buscar: (e, termo) => vazio(e, () => tentar(async () => {
       const { rows } = await db.listRows({ databaseId, tableId: 'lancamentos', total: false, queries: [Query.equal('espaco_id', e), Query.contains('descricao', termo), Query.orderDesc('caixa_em'), Query.limit(100)] });
       return rows.map((r) => completo(ler<Lancamento>(r as unknown as Crua)));
-    }),
+    })),
     ligados: (campo, id) => lista([Query.equal(campo, id)]),
-    porIds: (e, ids) => lista([Query.equal('espaco_id', e), Query.equal('$id', ids)]),
+    porIds: (e, ids) => vazio(e, () => lista([Query.equal('espaco_id', e), Query.equal('$id', ids)])),
     somas: (e, mes) => tentar(async (): Promise<Somas> => {
       const de = inicioDoMes(mes), fim = fimDoMes(mes);
       const [antes, ate, pendente, vencido, total] = await Promise.all([
@@ -133,10 +190,16 @@ export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): 
       cancelar: async (espacoId, id) => { await chamar('/tokens/cancelar', { espacoId, id }); },
     },
     convites: {
-      membros: (teamId) => tentar(async () => (await times.listMemberships({ teamId, queries: [Query.limit(100)] })).memberships.filter((m) => m.confirm).map((m) => ({ id: m.userId, nome: m.userName || m.userEmail || 'Pessoa do espaço', email: m.userEmail, dono: m.roles.includes('owner') }))),
-      criar: (espacoId, email, separado) => chamar('/convites/criar', { espacoId, email, separado }),
+      membros: (teamId) => tentar(async () => (await times.listMemberships({ teamId, queries: [Query.limit(100)] })).memberships.filter((m) => m.confirm).map((m) => ({ id: m.userId, membro: m.$id, nome: m.userName || m.userEmail || 'Pessoa do espaço', email: m.userEmail, nivel: nivelDe(m.roles) }))),
+      criar: (familia, email, separado) => chamar('/convites/criar', { familia, email, separado }),
       ver: (codigo) => chamar<Convite>('/convites/ver', { codigo }),
       aceitar: (codigo, nome, senha) => chamar('/convites/aceitar', { codigo, nome, senha }),
+    },
+    divisao: {
+      // Entrar num time pelo app pede convite por e-mail; o servidor põe a pessoa direto, depois de conferir que é da família.
+      dividir: async (espacoId, pessoaId, nivel) => { await chamar('/espacos/dividir', { espacoId, pessoaId, nivel }); },
+      mudar: (teamId, membershipId, nivel) => tentar(async () => { await times.updateMembership({ teamId, membershipId, roles: PAPEIS[nivel] }); }),
+      tirar: (teamId, membershipId) => tentar(async () => { await times.deleteMembership({ teamId, membershipId }); }),
     },
   };
 

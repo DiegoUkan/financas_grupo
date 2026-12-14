@@ -6,6 +6,7 @@ import { recorrenciaDe } from '../../dominio/resumo.ts';
 import { saldoDaConta, saldoGeral } from '../../dominio/saldo.ts';
 import type { Conta, Lancamento } from '../../dominio/tipos.ts';
 import { Tela } from '../casca/Tela.tsx';
+import { CorDoDono } from '../casca/Visao.tsx';
 import { nomeDaConta, useAlternarPago, useCategorias, useContas, useDoMes, usePendentes, useSomas } from '../dados/consultas.ts';
 import { useSessao } from '../dados/contexto.tsx';
 import { Icone, type NomeIcone } from '../ui/Icone.tsx';
@@ -26,7 +27,7 @@ export function Linha({ l, cats, conta, neutra, mostrarDia }: { l: Lancamento; c
       <button type="button" onClick={editar} className="grid min-h-16 min-w-0 flex-1 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-2xl py-2 pr-2 pl-3 text-left transition-colors hover:bg-manso md:min-h-13 md:grid-cols-[auto_minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)_8.5rem]">
         <Selo nome={v.nome} cor={v.cor} icone={v.icone} />
         <span className="min-w-0">
-          <span className="flex items-center gap-1.5"><span className="line-clamp-2 md:line-clamp-1">{l.descricao}</span>{l.parcela && l.parcelas && <span className="num shrink-0 text-[13px] text-fraco">{l.parcela}/{l.parcelas}</span>}{recorrenciaDe(l) === 'fixa' && <Icone nome="repeat" className="size-4 text-fraco" />}{!l.compartilhado && <Icone nome="lock" className="size-4 text-fraco" />}</span>
+          <span className="flex items-center gap-1.5"><span className="line-clamp-2 md:line-clamp-1">{l.descricao}</span>{l.parcela && l.parcelas && <span className="num shrink-0 text-[13px] text-fraco">{l.parcela}/{l.parcelas}</span>}{recorrenciaDe(l) === 'fixa' && <Icone nome="repeat" className="size-4 text-fraco" />}<CorDoDono espacoId={l.espaco_id} /></span>
           {atrasado && <span className="block text-[13px] text-vermelho">Venceu {diaCurto(l.vence_em)}</span>}
           <span className="block truncate text-[13px] text-fraco md:hidden">{mostrarDia && `${diaCurto(l.vence_em)}, `}{detalhe}</span>
           {cartao && <span className="text-[13px] text-fraco max-md:hidden">Compra em {diaCurto(l.lancado_em)}</span>}

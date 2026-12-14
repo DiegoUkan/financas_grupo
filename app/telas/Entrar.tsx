@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { CATEGORIAS_SUGERIDAS } from '../../dominio/categorias-sugeridas.ts';
 import type { Categoria } from '../../dominio/tipos.ts';
@@ -51,24 +51,30 @@ export function Entrar() {
   );
 }
 
-export function categoriasSugeridas(espaco_id: string): Categoria[] {
+/** As categorias são da família toda: `familia` é onde elas moram. */
+export function categoriasSugeridas(familia: string): Categoria[] {
   return CATEGORIAS_SUGERIDAS.flatMap(({ filhas, ...c }) => {
-    const id = novoId(), base = { espaco_id, tipo: c.tipo, arquivada: false };
+    const id = novoId(), base = { espaco_id: familia, tipo: c.tipo, arquivada: false, espacos: [], conferir: false };
     return [{ ...base, id, nome: c.nome, cor: c.cor, icone: c.icone, pai_id: null }, ...filhas.map(([nome, icone]) => ({ ...base, id: novoId(), nome, icone, cor: null, pai_id: id }))];
   });
 }
 
-export function CriarEspaco() {
-  const s = useServidor(), cache = useQueryClient(), [nome, setNome] = useState('Família');
+/** Primeiro espaço da pessoa. Quem chega por convite entra numa família que já tem categorias; quem começa do zero ganha as sugeridas. */
+export function CriarEspaco({ familia }: { familia: string | null }) {
+  const s = useServidor(), cache = useQueryClient(), [nome, setNome] = useState('Pessoal'), pessoa = useQuery({ queryKey: ['pessoa'], queryFn: () => s.pessoa() });
   const gravar = useMutation({
-    mutationFn: async () => { const e = await s.criarEspaco(nome.trim()); await s.gravar(categoriasSugeridas(e.id).map((c) => criar('categorias', c))); },
+    mutationFn: async () => {
+      const e = await s.criarEspaco(nome.trim(), familia, pessoa.data!);
+      const casa = e.familia ?? e.id;
+      if (!(await s.listar('categorias', [casa])).length) await s.gravar(categoriasSugeridas(casa).map((c) => criar('categorias', c)));
+    },
     onSettled: () => cache.invalidateQueries({ queryKey: ['espacos'] }),
   });
   return (
-    <Portaria titulo="Crie seu espaço" texto="É onde ficam suas contas e lançamentos. Você pode convidar alguém depois e escolher o que cada um vê." aoEnviar={() => nome.trim() && gravar.mutate()}>
+    <Portaria titulo="Crie seu espaço" texto={familia ? 'É onde ficam suas contas e lançamentos. Depois você escolhe com quem da família dividir.' : 'É onde ficam suas contas e lançamentos. Você pode criar outros (a empresa, por exemplo) e convidar a família depois.'} aoEnviar={() => nome.trim() && gravar.mutate()}>
       <Texto rotulo="Nome do espaço" value={nome} maxLength={60} onChange={(e) => setNome(e.target.value)} erro={nome.trim() ? null : 'Dê um nome ao espaço.'} />
       <Erro erro={gravar.error} />
-      <Botao type="submit" ocupado={gravar.isPending} className="min-h-12!">Criar espaço</Botao>
+      <Botao type="submit" ocupado={gravar.isPending} disabled={!pessoa.data} className="min-h-12!">Criar espaço</Botao>
     </Portaria>
   );
 }

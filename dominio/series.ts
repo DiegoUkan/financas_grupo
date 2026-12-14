@@ -29,7 +29,7 @@ export function gerarFixas(s: Serie, contas: Conta[], ate: string, ctx: Contexto
     const extra = { serie_id: s.id, origem: 'recorrencia' as const };
     if (s.lancamento_tipo === 'transferencia') {
       if (!destino) return [];
-      const [a, b] = montarTransferencia({ ...base, valor: Math.abs(s.valor) }, conta, destino, ctx, { ...extra, grupo_id: idFixo(s, dia) });
+      const [a, b] = montarTransferencia({ ...base, valor: Math.abs(s.valor), categoria_saida: s.categoria_id, categoria_entrada: s.categoria_destino_id ?? null }, conta, destino, ctx, { ...extra, grupo_id: idFixo(s, dia) });
       return [{ ...a, id: idFixo(s, dia, 'a') }, { ...b, id: idFixo(s, dia, 'b') }];
     }
     const l = novoLancamento(conta, ctx, { ...base, ...datasDaCompra(conta, base, ctx.faturas), ...extra, tipo: s.lancamento_tipo, categoria_id: s.categoria_id, valor: s.lancamento_tipo === 'despesa' ? -Math.abs(s.valor) : Math.abs(s.valor) });

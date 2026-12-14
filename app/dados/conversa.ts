@@ -21,16 +21,18 @@ const VAZIA: Conversa = { itens: [], mensagens: [] }, VOLTAS = 8, GUARDAR = 80;
 const esperas = new Map<string, (sim: boolean) => void>(), desfazeres = new Map<string, () => Promise<void>>();
 const refs = new Map<string, Map<string, Lancamento>>();
 
+/** A IA é uma só para a família. */
 export function useConfigIa() {
-  const s = useServidor(), { espaco } = useSessao();
-  return useQuery({ queryKey: ['ia', espaco.id], queryFn: () => s.ia.config(espaco.id), staleTime: 5 * 60_000, retry: false });
+  const s = useServidor(), { familia } = useSessao();
+  return useQuery({ queryKey: ['ia', familia], queryFn: () => s.ia.config(familia), staleTime: 5 * 60_000, retry: false });
 }
 
 export function useConversa() {
-  const cache = useQueryClient(), s = useServidor(), { espaco, pessoa, mes } = useSessao(), contas = useContas(), categorias = useLista('categorias'), faturas = useLista('faturas'), orcamentos = useLista('orcamentos'), metas = useLista('metas'), depositos = useLista('metas_depositos'), ctx = useContexto(), gravar = useGravar(), config = useConfigIa();
-  const chave = ['conversa', espaco.id, pessoa.id], q = useQuery({ queryKey: chave, queryFn: () => cache.getQueryData<Conversa>(chave) ?? VAZIA, staleTime: Infinity, networkMode: 'always' }), conversa = q.data ?? VAZIA, [pensando, setPensando] = useState(false);
+  const cache = useQueryClient(), s = useServidor(), { pessoa, mes, espacos, vendo, familia, gente } = useSessao(), contas = useContas(), categorias = useLista('categorias'), faturas = useLista('faturas'), orcamentos = useLista('orcamentos'), metas = useLista('metas'), depositos = useLista('metas_depositos'), ctx = useContexto(), gravar = useGravar(), config = useConfigIa();
+  // A conversa é da pessoa, não do espaço: ela continua igual quando a pessoa marca outros espaços.
+  const chave = ['conversa', pessoa.id], q = useQuery({ queryKey: chave, queryFn: () => cache.getQueryData<Conversa>(chave) ?? VAZIA, staleTime: Infinity, networkMode: 'always' }), conversa = q.data ?? VAZIA, [pensando, setPensando] = useState(false);
 
-  const mexer = useCallback((f: (c: Conversa) => Conversa) => { cache.setQueryData<Conversa>(['conversa', espaco.id, pessoa.id], (c) => f(c ?? VAZIA)); }, [cache, espaco.id, pessoa.id]);
+  const mexer = useCallback((f: (c: Conversa) => Conversa) => { cache.setQueryData<Conversa>(['conversa', pessoa.id], (c) => f(c ?? VAZIA)); }, [cache, pessoa.id]);
   const juntar = (item: Item) => mexer((c) => ({ ...c, itens: [...c.itens, item].slice(-GUARDAR) }));
   const estado = useCallback((id: string, e: EstadoAcao) => mexer((c) => ({ ...c, itens: c.itens.map((i) => (i.id === id && i.de === 'acao' ? { ...i, estado: e } : i)) })), [mexer]);
 
@@ -39,14 +41,15 @@ export function useConversa() {
     if (!t || pensando) return;
     setPensando(true);
     juntar({ id: novoId(), quando: Date.now(), de: 'eu', texto: t });
-    if (!refs.has(espaco.id)) refs.set(espaco.id, new Map());
-    const acesso: Acesso = { s, espacoId: espaco.id, nome: pessoa.nome, contas: contas.todas, categorias: categorias.lista, faturas: faturas.lista, orcamentos: orcamentos.lista, metas: metas.lista, depositos: depositos.lista, ctx, refs: refs.get(espaco.id)!, mes };
+    if (!refs.has(pessoa.id)) refs.set(pessoa.id, new Map());
+    // Vai junto o que a pessoa está vendo: os espaços marcados agora. Os cadastros são de todos os espaços dela.
+    const acesso: Acesso = { s, nome: pessoa.nome, todos: espacos, vendo, familia, gente, contas: contas.tudo, categorias: categorias.tudo, faturas: faturas.tudo, orcamentos: orcamentos.tudo, metas: metas.tudo, depositos: depositos.tudo, ctx, refs: refs.get(pessoa.id)!, mes };
     const total = config.data?.liberdade === 'total', novas: MensagemIa[] = [{ role: 'user', content: t }];
     try {
       const antes = recentes(cache.getQueryData<Conversa>(chave)?.mensagens ?? []), sistema: MensagemIa = { role: 'system', content: instrucoes(acesso) };
       for (let volta = 0; ; volta++) {
         // Na última volta vai sem ferramentas, para a IA responder com o que já tem.
-        const r = await s.ia.conversar(espaco.id, [sistema, ...antes, ...novas], volta < VOLTAS ? FERRAMENTAS : []);
+        const r = await s.ia.conversar(familia, [sistema, ...antes, ...novas], volta < VOLTAS ? FERRAMENTAS : []);
         novas.push(r);
         if (r.content) juntar({ id: novoId(), quando: Date.now(), de: 'ia', texto: r.content });
         if (!r.tool_calls?.length) { if (!r.content) juntar({ id: novoId(), quando: Date.now(), de: 'ia', texto: 'Não entendi. Pode dizer de outro jeito?' }); break; }
@@ -83,7 +86,7 @@ export function useConversa() {
     responder: (id: string, sim: boolean) => { const f = esperas.get(id); if (f) f(sim); else estado(id, 'vencido'); },
     podeDesfazer: (id: string) => desfazeres.has(id),
     desfazer: async (id: string) => { const f = desfazeres.get(id); if (!f) return; await f(); desfazeres.delete(id); estado(id, 'desfeito'); mexer((c) => ({ ...c, mensagens: [...c.mensagens, { role: 'user', content: '(Desfiz a última ação pelo app.)' }, { role: 'assistant', content: 'Certo, a ação foi desfeita.' }] })); },
-    limpar: () => { for (const f of esperas.values()) f(false); refs.delete(espaco.id); mexer(() => VAZIA); },
+    limpar: () => { for (const f of esperas.values()) f(false); refs.delete(pessoa.id); mexer(() => VAZIA); },
     esperando: (id: string) => esperas.has(id), hoje: hoje(),
   };
 }

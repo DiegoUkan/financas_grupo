@@ -7,6 +7,7 @@ import { hoje } from '../../dominio/mes.ts';
 import { saldoDaConta } from '../../dominio/saldo.ts';
 import { TIPOS_CONTA, type Conta, type TipoConta } from '../../dominio/tipos.ts';
 import { Pilula, Tela } from '../casca/Tela.tsx';
+import { DoEspaco, EscolherEspaco } from '../casca/Visao.tsx';
 import { useContas, useGravar, useSomas } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { atualizar, criar, excluir, novoId, POR_GRAVACAO } from '../dados/servidor.ts';
@@ -35,32 +36,18 @@ export function Cores({ valor, mudar }: { valor: string | null; mudar: (c: strin
   );
 }
 
-/** Quem pode ver. Ao mudar, tudo que já está na conta muda junto. */
-export function QuemVe({ compartilhado, mudar, oque, pode = true }: { compartilhado: boolean; mudar: (v: boolean) => void; oque: string; pode?: boolean }) {
-  const { espaco } = useSessao();
-  return (
-    <fieldset className="flex flex-col gap-2"><legend className="mb-1.5 text-[13.5px] font-medium text-fraco">Quem vê {oque}</legend>
-      {([[true, 'group', `Todos do espaço ${espaco.nome}`, 'Todos podem ver e mudar.'], [false, 'lock', 'Só eu', 'Não aparece para mais ninguém.']] as const).map(([v, icone, nome, texto]) => (
-        <button key={nome} type="button" role="radio" aria-checked={compartilhado === v} disabled={!pode} onClick={() => mudar(v)} className="flex min-h-14 items-center gap-3 rounded-2xl border border-linha px-4 text-left transition-colors aria-checked:border-azul aria-checked:bg-azul-leve disabled:opacity-60"><Icone nome={icone} className="size-5.5 text-fraco" /><span className="flex-1"><span className="block font-medium">{nome}</span><span className="block text-[13.5px] text-fraco">{texto}</span></span>{compartilhado === v && <Icone nome="check" className="text-azul-forte" />}</button>
-      ))}
-      {!pode && <p className="text-[13.5px] text-fraco">Só quem criou pode mudar isso.</p>}
-    </fieldset>
-  );
-}
-
 const REGRA = ['dia_vencimento', 'fechamento_regra', 'fechamento_valor', 'vencimento_util'] as const;
-/** Leva para os lançamentos, séries e faturas o que mudou na conta: quem vê e, no cartão, a regra das datas. Se parar no meio, salvar de novo termina. */
+/** No cartão, leva para os lançamentos e faturas a nova regra das datas. Se parar no meio, salvar de novo termina. */
 export function useSalvarConta() {
   const gravar = useGravar(), s = useServidor();
   return async (nova: Conta, antiga?: Conta) => {
     // Só uma conta é a padrão.
-    const outras = nova.principal && !antiga?.principal ? (await s.listar('contas', nova.espaco_id)).filter((c) => c.principal && c.id !== nova.id).map((c) => atualizar('contas', { ...c, principal: false })) : [];
+    const outras = nova.principal && !antiga?.principal ? (await s.listar('contas', [nova.espaco_id])).filter((c) => c.principal && c.id !== nova.id).map((c) => atualizar('contas', { ...c, principal: false })) : [];
     if (!antiga) { await gravar([criar('contas', nova), ...outras], nova.tipo === 'cartao' ? 'Cartão criado' : 'Conta criada'); return; }
-    const visao = nova.compartilhado !== antiga.compartilhado, regra = nova.tipo === 'cartao' && REGRA.some((k) => nova[k] !== antiga[k]);
-    if (visao || regra) {
-      const ls = await s.ligados('conta_id', nova.id), series = visao ? (await s.listar('series', nova.espaco_id)).filter((x) => x.conta_id === nova.id) : [], faturas = (await s.listar('faturas', nova.espaco_id)).filter((x) => x.conta_id === nova.id);
-      const r = regra ? mudarRegra(antiga, nova, ls, faturas, hoje(), novoId) : { faturas: [], lancamentos: [] }, novas = new Map(r.lancamentos.map((l) => [l.id, l])), v = visao ? { compartilhado: nova.compartilhado, ...(nova.compartilhado ? {} : { dono_id: nova.dono_id }) } : {};
-      const ops = [...ls.filter((l) => novas.has(l.id) || (visao && l.compartilhado !== nova.compartilhado)).map((l) => atualizar('lancamentos', { ...(novas.get(l.id) ?? l), ...v })), ...series.map((x) => atualizar('series', { ...x, ...v })), ...(visao ? faturas.map((x) => atualizar('faturas', { ...x, ...v })) : []), ...r.faturas.map((f) => criar('faturas', f))];
+    if (nova.tipo === 'cartao' && REGRA.some((k) => nova[k] !== antiga[k])) {
+      const ls = await s.ligados('conta_id', nova.id), faturas = (await s.listar('faturas', [nova.espaco_id])).filter((x) => x.conta_id === nova.id);
+      const r = mudarRegra(antiga, nova, ls, faturas, hoje(), novoId);
+      const ops = [...r.lancamentos.map((l) => atualizar('lancamentos', l)), ...r.faturas.map((f) => criar('faturas', f))];
       for (let i = 0; i < ops.length; i += POR_GRAVACAO) await gravar(ops.slice(i, i + POR_GRAVACAO));
     }
     await gravar([atualizar('contas', nova), ...outras], 'Alteração salva');
@@ -68,7 +55,7 @@ export function useSalvarConta() {
 }
 
 export function FormConta({ conta, aoFechar }: { conta?: Conta; aoFechar: () => void }) {
-  const { espaco, pessoa } = useSessao(), { todas } = useContas(), salvar = useSalvarConta(), [c, setC] = useState<Conta>(() => conta ?? contaVazia(espaco.id, pessoa.id, { ordem: todas.length }));
+  const { ondeCriar, pessoa } = useSessao(), { todas } = useContas(), salvar = useSalvarConta(), [c, setC] = useState<Conta>(() => conta ?? contaVazia(ondeCriar?.id ?? '', pessoa.id, { ordem: todas.length }));
   const [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), [corManual, setCorManual] = useState(!!conta);
   const por = (m: Partial<Conta>) => setC((a) => ({ ...a, ...m }));
   const enviar = async () => {
@@ -86,7 +73,7 @@ export function FormConta({ conta, aoFechar }: { conta?: Conta; aoFechar: () => 
       <Aparencia c={c} por={(m) => { setCorManual(true); por(m); }} />
       <Chave rotulo="Conta padrão" dica="Já vem escolhida quando você lança alguma coisa." ligado={c.principal} mudar={(v) => por({ principal: v })} />
       <Chave rotulo="Somar no saldo total" dica="Desligue para reservas e investimentos que você não quer contar no dia a dia." ligado={c.no_total} mudar={(v) => por({ no_total: v })} />
-      <QuemVe oque="esta conta" compartilhado={c.compartilhado} mudar={(v) => por({ compartilhado: v })} pode={!conta || conta.dono_id === pessoa.id} />
+      {!conta && <EscolherEspaco oque="a conta" valor={c.espaco_id} mudar={(espaco_id) => por({ espaco_id, principal: false })} />}
       <Erro erro={erro} />
     </Janela>
   );
@@ -109,7 +96,7 @@ export function RemoverConta({ conta, aoFechar }: { conta: Conta; aoFechar: () =
 }
 
 export function Contas() {
-  const { contas, todas, isPending, error, refetch } = useContas(), somas = useSomas(), menu = useMenus(), [p, setP] = useSearchParams(), ir = useNavigate(), { abrir, pessoa } = useSessao();
+  const { contas, todas, isPending, error, refetch } = useContas(), somas = useSomas(), menu = useMenus(), [p, setP] = useSearchParams(), ir = useNavigate(), { abrir } = useSessao();
   const [criando, setCriando] = useState(!!p.get('nova')), [arquivadas, setArquivadas] = useState(false);
   const fechar = () => { setCriando(false); if (p.get('nova')) setP({}, { replace: true }); };
   const saldo = (c: Conta) => (somas.data ? saldoDaConta(c, somas.data, todas) : null), guardadas = todas.filter((c) => c.arquivada && c.tipo !== 'cartao');
@@ -127,7 +114,7 @@ export function Contas() {
                 <div className="flex items-center gap-3 pt-4 pr-2 pl-5"><Selo nome={c.nome} cor={c.cor} icone={c.icone} className="size-11" /><div className="min-w-0 flex-1"><h2 className="truncate text-[17px] font-medium">{c.nome}</h2><p className="flex items-center gap-1 text-[13.5px] text-fraco">{NOMES_CONTA[c.tipo]}{c.principal && <><Icone nome="star" className="ml-1 size-4 text-amarelo" />Padrão</>}</p></div>
                   <MenuMais rotulo={`Opções de ${c.nome}`} itens={menu(c)} /></div>
                 <dl className="mt-3 grid grid-cols-2 px-5"><div className="flex flex-col"><dt className="text-[13.5px] text-fraco">Saldo atual</dt><dd>{s ? <Valor v={s.atual} tinta={s.atual < 0 ? 'saida' : 'neutra'} className="text-xl font-semibold" /> : <Osso className="h-6 w-24" />}</dd></div><div className="flex flex-col items-end justify-between"><dt className="text-[13.5px] text-fraco">Previsto</dt><dd>{s && <Valor v={s.previsto} tinta={s.previsto < 0 ? 'saida' : 'neutra'} />}</dd></div></dl>
-                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-linha/70 py-2 pr-2 pl-5"><Etiqueta icone={c.compartilhado ? 'group' : 'lock'}>{c.compartilhado ? 'Compartilhada' : c.dono_id === pessoa.id ? 'Só você vê' : 'Particular'}</Etiqueta>{!c.no_total && <Etiqueta>Fora do total</Etiqueta>}<Link to={`/lancamentos?conta=${c.id}`} className={cx('ml-auto flex min-h-10 items-center rounded-full px-3 text-sm font-semibold text-azul-forte hover:bg-azul-leve')}>Ver extrato</Link></div>
+                <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-linha/70 py-2 pr-2 pl-5"><DoEspaco id={c.espaco_id} />{!c.no_total && <Etiqueta>Fora do total</Etiqueta>}<Link to={`/lancamentos?conta=${c.id}`} className={cx('ml-auto flex min-h-10 items-center rounded-full px-3 text-sm font-semibold text-azul-forte hover:bg-azul-leve')}>Ver extrato</Link></div>
               </Cartao></li>
             );
           })}

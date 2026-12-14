@@ -7,6 +7,7 @@ import { diaCurto, diasEntre, fimDoMes, hoje, inicioDoMes, nomeDoMes, somarMeses
 import { limiteUsado } from '../../dominio/saldo.ts';
 import type { Conta, Fatura } from '../../dominio/tipos.ts';
 import { Pilula, Tela } from '../casca/Tela.tsx';
+import { DoEspaco, EscolherEspaco } from '../casca/Visao.tsx';
 import { nomeDaConta, useContas, useDoMes, useFixasDoCartao, useGravar, useLista, usePeriodo, useSomas } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { atualizar, criar, novoId } from '../dados/servidor.ts';
@@ -17,13 +18,13 @@ import { Janela } from '../ui/Janela.tsx';
 import { SITUACAO } from '../ui/nomes.ts';
 import { Botao, BotaoIcone, Cartao, cx, Dica, Erro, Etiqueta, Fichas, MenuMais, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
 import { Aparencia } from './Aparencia.tsx';
-import { contaVazia, QuemVe, useSalvarConta } from './Contas.tsx';
+import { contaVazia, useSalvarConta } from './Contas.tsx';
 import { opcoesDeConta } from './FormLancamento.tsx';
 import { useMenus } from './menus.tsx';
 
 export function FormCartao({ cartao, aoFechar }: { cartao?: Conta; aoFechar: () => void }) {
-  const { espaco, pessoa } = useSessao(), { contas, cartoes } = useContas(), salvar = useSalvarConta();
-  const [c, setC] = useState<Conta>(() => cartao ?? contaVazia(espaco.id, pessoa.id, { tipo: 'cartao', ordem: cartoes.length, dia_vencimento: 10, fechamento_regra: 'dias_antes', fechamento_valor: 7, conta_pagamento_id: contas[0]?.id ?? null, limite: 0 }));
+  const { ondeCriar, pessoa } = useSessao(), { paraLancar, cartoes } = useContas(), salvar = useSalvarConta(), daqui = (e: string) => paraLancar.filter((x) => x.tipo !== 'cartao' && x.espaco_id === e);
+  const [c, setC] = useState<Conta>(() => cartao ?? contaVazia(ondeCriar?.id ?? '', pessoa.id, { tipo: 'cartao', ordem: cartoes.length, dia_vencimento: 10, fechamento_regra: 'dias_antes', fechamento_valor: 7, conta_pagamento_id: daqui(ondeCriar?.id ?? '')[0]?.id ?? null, limite: 0 }));
   const [tentou, setTentou] = useState(false), [erro, setErro] = useState<unknown>(null), [ocupado, setOcupado] = useState(false), [corManual, setCorManual] = useState(!!cartao);
   const por = (m: Partial<Conta>) => setC((a) => ({ ...a, ...m })), dia = (v: string) => Number(v.replace(/\D/g, '').slice(0, 2)) || null;
   const erros = { nome: c.nome.trim() ? null : 'Dê um nome ao cartão.', vence: c.dia_vencimento && c.dia_vencimento <= 31 ? null : 'Use um dia de 1 a 31.', fecha: c.fechamento_valor && c.fechamento_valor <= (c.fechamento_regra === 'dia_fixo' ? 31 : 25) ? null : c.fechamento_regra === 'dia_fixo' ? 'Use um dia de 1 a 31.' : 'Use de 1 a 25 dias.', final: !c.final_cartao || c.final_cartao.length === 4 ? null : 'São 4 números.' };
@@ -42,7 +43,7 @@ export function FormCartao({ cartao, aoFechar }: { cartao?: Conta; aoFechar: () 
         <Escolha rotulo="Bandeira" valor={c.bandeira && `banco:${c.bandeira}`} mudar={(b) => por({ bandeira: b?.slice(6) ?? null })} opcoes={BANDEIRAS.map((b) => ({ id: `banco:${b.id}`, nome: b.nome, icone: `banco:${b.id}` }))} semNada="Sem bandeira" vazio="Escolher" />
         <Texto rotulo="Final do cartão (opcional)" inputMode="numeric" value={c.final_cartao ?? ''} onChange={(e) => por({ final_cartao: e.target.value.replace(/\D/g, '').slice(0, 4) })} placeholder="1234" erro={tentou ? erros.final : null} dica="Ajuda a ligar as notificações do banco a este cartão." />
         <Texto rotulo="Vence no dia" inputMode="numeric" value={c.dia_vencimento ?? ''} onChange={(e) => por({ dia_vencimento: dia(e.target.value) })} erro={tentou ? erros.vence : null} />
-        <Escolha rotulo="Paga com a conta" valor={c.conta_pagamento_id} mudar={(id) => por({ conta_pagamento_id: id })} opcoes={opcoesDeConta(contas)} />
+        <Escolha rotulo="Paga com a conta" valor={c.conta_pagamento_id} mudar={(id) => por({ conta_pagamento_id: id })} opcoes={opcoesDeConta(daqui(c.espaco_id).length ? daqui(c.espaco_id) : paraLancar.filter((x) => x.tipo !== 'cartao'))} />
       </div>
       <Campo rotulo="Fechamento da fatura" dica={previa && `Exemplo: a que vence em ${diaCurto(previa.vence_em)} fecha em ${diaCurto(previa.fecha_em)}. Compra nesse dia já entra na seguinte.`}>{(id) => <>
         <Fichas rotulo="Regra do fechamento" valor={c.fechamento_regra ?? 'dias_antes'} mudar={(r) => por({ fechamento_regra: r })} itens={[{ id: 'dias_antes', nome: 'Dias antes' }, { id: 'dia_fixo', nome: 'Dia fixo' }]} />
@@ -52,7 +53,7 @@ export function FormCartao({ cartao, aoFechar }: { cartao?: Conta; aoFechar: () 
       <Chave rotulo="Vencimento só em dia útil" dica="Se cair em fim de semana ou feriado nacional, passa para o próximo dia em que há banco." ligado={c.vencimento_util} mudar={(v) => por({ vencimento_util: v })} />
       {cartao && mudouData && <p role="status" className="rounded-2xl bg-ambar-leve px-4 py-3 text-sm text-ambar">A mudança vale daqui para a frente. As faturas que já fecharam continuam com as datas que tinham.</p>}
       <Aparencia c={c} por={(m) => { setCorManual(true); por(m); }} comBandeira />
-      <QuemVe oque="este cartão" compartilhado={c.compartilhado} mudar={(v) => por({ compartilhado: v })} pode={!cartao || cartao.dono_id === pessoa.id} />
+      {!cartao && <EscolherEspaco oque="o cartão" valor={c.espaco_id} mudar={(espaco_id) => por({ espaco_id, conta_pagamento_id: daqui(espaco_id)[0]?.id ?? null })} />}
       <Erro erro={erro} />
     </Janela>
   );
@@ -126,7 +127,7 @@ export function Cartoes() {
             const s = SITUACAO[f.situacao], parcial = f.pago > 0 && f.falta > 0, livre = (c.limite ?? 0) - usado, dias = diasEntre(h, f.vence_em);
             return (
               <li key={c.id}><Cartao semMargem className="h-full">
-                <div className="flex items-center gap-3 pt-4 pr-2 pl-5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} bandeira={c.bandeira} className="size-11" /><div className="min-w-0 flex-1"><h2 className="truncate text-[17px] font-medium">{c.nome}</h2><p className="flex items-center gap-1 text-[13.5px] text-fraco">{[BANDEIRAS.find((b) => b.id === c.bandeira)?.nome, c.final_cartao && `final ${c.final_cartao}`].filter(Boolean).join(', ') || 'Cartão de crédito'}{!c.compartilhado && <Icone nome="lock" className="size-4" />}</p></div>
+                <div className="flex items-center gap-3 pt-4 pr-2 pl-5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} bandeira={c.bandeira} className="size-11" /><div className="min-w-0 flex-1"><h2 className="truncate text-[17px] font-medium">{c.nome}</h2><p className="flex items-center gap-1 text-[13.5px] text-fraco">{[BANDEIRAS.find((b) => b.id === c.bandeira)?.nome, c.final_cartao && `final ${c.final_cartao}`].filter(Boolean).join(', ') || 'Cartão de crédito'}</p><DoEspaco id={c.espaco_id} className="mt-1" /></div>
                   {!c.arquivada && <><BotaoIcone nome="add" rotulo="Nova compra" onClick={() => abrir({ janela: 'lancamento', tipo: 'despesa', conta_id: c.id })} /><BotaoIcone nome="receipt_long" rotulo="Ver compras" className="max-sm:hidden" onClick={() => ir(`/lancamentos?conta=${c.id}`)} /></>}
                   <MenuMais rotulo={`Opções de ${c.nome}`} itens={menu(c)} /></div>
                 <dl className="mt-3 grid grid-cols-3 px-5 [&_dt]:text-[13px] [&_dt]:text-fraco [&>div:last-child]:text-right [&>div:nth-child(2)]:text-center"><div><dt>Limite</dt><dd><Valor v={c.limite ?? 0} /></dd></div><div><dt>Em aberto</dt><dd><Valor v={usado} /></dd></div><div><dt>Livre</dt><dd><Valor v={livre} tinta={livre < 0 ? 'saida' : 'neutra'} /></dd></div></dl>
