@@ -41,8 +41,8 @@ export function Importar() {
       // Procura pelas duas datas: a mesma fatura pode ter sido lançada em outro dia, fora do período deste arquivo.
       const buscar = (por: 'lancado_em' | 'caixa_em', datas: string[]) => { datas.sort(); return s.lancamentos(espaco.id, { de: datas[0]!, ate: datas.at(-1)!, por }); };
       const ls = [...new Map((await Promise.all([buscar('lancado_em', lidos.map((i) => i.lancado_em)), buscar('caixa_em', lidos.map((i) => i.efetivado_em ?? i.vence_em))])).flat().map((l) => [l.id, l])).values()];
-      // A conta que está em outro espaço não deve ser criada de novo aqui.
-      const deFora = (await Promise.all(espacos.filter((e) => e.id !== espaco.id).map(async (e) => (await s.listar('contas', e.id)).map((c) => ({ c, espaco: e.nome }))))).flat();
+      // A conta da pessoa que está em outro espaço não deve ser criada de novo aqui. A de outra pessoa, com o mesmo nome, é outra conta.
+      const deFora = (await Promise.all(espacos.filter((e) => e.id !== espaco.id).map(async (e) => (await s.listar('contas', e.id)).filter((c) => c.dono_id === ctx.pessoaId).map((c) => ({ c, espaco: e.nome }))))).flat();
       const contasDoArquivo = [...new Set(lidos.flatMap((i) => [i.conta, ...(i.conta_destino ? [i.conta_destino] : [])]))];
       setNomes(csv.map((a) => a.name)); setDoArquivo(lidos); setExistentes(ls); setTipos({}); setFora(new Set());
       setDestinos(Object.fromEntries(contasDoArquivo.map((n) => { const c = acharConta(n, contas); return [n, c ? { id: c.id } : { nova: tipoProvavel(n), saldoHoje: null }]; })));

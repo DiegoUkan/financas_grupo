@@ -32,7 +32,7 @@ async function listar<T extends keyof Linhas>(tableId: T, onde = espacoId): Prom
     ultimo = rows.at(-1)!.$id;
   }
 }
-const [contas, categorias, series, existentes] = await Promise.all([listar('contas'), listar('categorias'), listar('series'), listar('lancamentos')]), outros = todos.map((t) => t.$id).filter((id) => id !== espacoId), deFora = (await Promise.all(outros.map((id) => listar('contas', id)))).flat();
+const [contas, categorias, series, existentes] = await Promise.all([listar('contas'), listar('categorias'), listar('series'), listar('lancamentos')]), outros = todos.map((t) => t.$id).filter((id) => id !== espacoId), deFora = (await Promise.all(outros.map((id) => listar('contas', id)))).flat().filter((c) => c.dono_id === dono.userId); // a conta de outra pessoa com o mesmo nome não é esta
 
 const { extrato, despesas, tipadas } = juntarArquivos(arquivos.map((a) => readFileSync(a, 'utf8')), arquivos.map((a) => path.basename(a))), tudo = marcar(combinar(extrato, despesas, tipadas).filter((i) => i.valor !== 0));
 // A conta que está em outro espaço fica de fora: ela é importada lá, com --espaco.
