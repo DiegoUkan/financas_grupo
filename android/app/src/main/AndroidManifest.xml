@@ -10,6 +10,8 @@
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Para instalar a versão nova do app baixada do próprio site. O Android sempre pede a confirmação da pessoa. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Para ouvir o que a pessoa fala ao assistente, com a tela do próprio app. Pedida na primeira vez que toca no microfone. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Para listar os apps instalados quando a pessoa escolhe de quais bancos ler os avisos. -->
     <queries>
@@ -20,6 +22,9 @@
         <!-- Para saber se o celular reconhece voz antes de mostrar o microfone no assistente. -->
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
     </queries>
 

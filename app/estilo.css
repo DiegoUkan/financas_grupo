@@ -51,12 +51,14 @@
   --animate-subir: subir .34s var(--ease-sai);
   --animate-entrar-esq: entrar-esq .3s var(--ease-sai);
   --animate-brilho: brilho 1.4s ease-in-out infinite;
+  --animate-onda: onda .9s ease-in-out infinite;
 }
 @keyframes surgir { from { opacity: 0; } }
 @keyframes brotar { from { opacity: 0; transform: scale(.96) translateY(-4px); } }
 @keyframes subir { from { transform: translateY(100%); } }
 @keyframes entrar-esq { from { transform: translateX(-100%); } }
 @keyframes brilho { 50% { opacity: .45; } }
+@keyframes onda { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
 
 @layer base {
   html { background: var(--fundo); color: var(--texto); -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; }

@@ -86,6 +86,14 @@ function Historico({ conversa, aoFechar }: { conversa: Conversa; aoFechar: () =>
   );
 }
 
+const ONDAS = [0.5, 0.8, 1, 0.7, 0.45];
+/** Ondas enquanto ouve. Com `nivel` (Android), seguem o volume da voz; sem ele (navegador), se mexem sozinhas. */
+const Ondas = ({ nivel }: { nivel: number | null }) => (
+  <span aria-hidden="true" className="flex h-7 shrink-0 items-center gap-[3px] pl-1">
+    {ONDAS.map((f, i) => <i key={i} className={cx('w-[3px] rounded-full bg-azul', nivel === null ? 'h-6 animate-onda motion-reduce:animate-none' : 'transition-[height] duration-100')} style={nivel === null ? { animationDelay: `${i * 110}ms`, height: `${f * 24}px` } : { height: `${5 + nivel * f * 21}px` }} />)}
+  </span>
+);
+
 export function Assistente() {
   const { pessoa } = useSessao(), ir = useNavigate(), conversa = useConversa(), { itens, pensando, config, antigas, renovar, carregando } = conversa, online = useOnline(), [p, setP] = useSearchParams(), [texto, setTexto] = useState(() => (p.get('pedir') === 'relatorio' ? 'Crie um relatório de ' : p.get('pedir') ?? '')), campo = useRef<HTMLTextAreaElement>(null), fim = useRef<HTMLDivElement>(null), [historico, setHistorico] = useState(false);
   const pronta = !!config.data?.modelo, vazia = !itens.length, livre = !pensando && pronta && online;
@@ -93,7 +101,7 @@ export function Assistente() {
   const voz = useVoz((t) => mandar(t));
   useEffect(() => { if (p.get('pedir')) { setP({}, { replace: true }); campo.current?.focus(); } }, [p, setP]);
   useEffect(() => { if (itens.length) fim.current?.scrollIntoView({ block: 'end', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' }); }, [itens.length, pensando]);
-  useEffect(() => { const c = campo.current; if (c) { c.style.height = '0'; c.style.height = `${Math.min(c.scrollHeight, 160)}px`; } }, [texto, voz.parcial]);
+  useEffect(() => { const c = campo.current; if (c) { c.style.height = '0'; c.style.height = `${Math.min(c.scrollHeight, 160)}px`; } }, [texto, voz.ouvindo]);
   useEffect(() => { if (voz.erro) toast.error(voz.erro); }, [voz.erro]);
   // Ao abrir, ao voltar para o app e a cada minuto: a conversa parada há 30 minutos vai para o histórico.
   useEffect(() => {
@@ -106,7 +114,7 @@ export function Assistente() {
   const escrever = (t: string) => { setTexto(t); requestAnimationFrame(() => { campo.current?.focus(); campo.current?.setSelectionRange(t.length, t.length); }); };
   const usar = (a: (typeof ATALHOS)[number]) => (a.envia ? mandar(a.texto) : escrever(a.texto));
   const aviso = !online ? 'Sem internet. O assistente volta quando a conexão voltar.' : config.error ? (config.error as Error).message : config.data && !pronta ? (config.data.podeMudar ? 'Falta ligar o assistente a uma IA.' : 'Quem criou o espaço ainda não ligou o assistente a uma IA.') : null;
-  const microfone = voz.disponivel && (voz.ouvindo || !texto.trim());
+  const microfone = voz.disponivel && !texto.trim();
   return (
     <Tela titulo="Assistente" semMes semNovo larga={false} acoes={[!vazia && !pensando && { nome: 'Nova conversa', icone: 'add', acao: conversa.novaConversa }, { nome: antigas.length ? `Conversas anteriores (${antigas.length})` : 'Conversas anteriores', icone: 'history', acao: () => setHistorico(true) }, { nome: 'Configurar a IA', icone: 'settings', acao: () => { void ir('/ajustes#ia'); } }]}>
       {historico && <Historico conversa={conversa} aoFechar={() => setHistorico(false)} />}
@@ -143,12 +151,18 @@ export function Assistente() {
       <div className="sticky bottom-0 z-10 -mx-3 bg-linear-to-t from-fundo via-fundo/95 to-transparent px-3 pt-4 pb-[calc(.75rem+env(safe-area-inset-bottom))] max-md:fixed max-md:inset-x-0 max-md:mx-0 md:-bottom-5 md:pb-5">
         <div className="mx-auto max-w-3xl">
           {aviso && <p className="mb-2 flex items-center justify-center gap-3 text-center text-sm text-fraco">{aviso}{config.data?.podeMudar && !pronta && online && <Link to="/ajustes#ia" className="rounded-full bg-azul-leve px-3 py-1.5 font-semibold text-azul-forte">Configurar</Link>}</p>}
-          <form onSubmit={(e) => { e.preventDefault(); mandar(); }} className={cx('flex items-end gap-1 rounded-[28px] border bg-papel p-1.5 shadow-lg focus-within:border-azul', voz.ouvindo ? 'border-vermelho' : 'border-linha')}>
+          <form onSubmit={(e) => { e.preventDefault(); mandar(); }} className={cx('flex items-end gap-1 rounded-[28px] border bg-papel p-1.5 shadow-lg focus-within:border-azul', voz.ouvindo ? 'border-azul' : 'border-linha')}>
+            {voz.ouvindo ? <>
+              <button type="button" aria-label="Cancelar" onClick={voz.cancelar} className="toque grid size-11 shrink-0 place-items-center rounded-full text-fraco"><Icone nome="close" className="size-6" /></button>
+              <div role="status" className="flex min-h-11 flex-1 items-center gap-3 py-1.5"><Ondas nivel={voz.nivel} /><p className={cx('flex-1 text-base text-pretty', !voz.parcial && 'text-fraco')}>{voz.parcial || 'Ouvindo… fale o que precisa'}</p></div>
+              <button type="button" aria-label="Parar e enviar" onClick={voz.parar} className="grid size-11 shrink-0 place-items-center rounded-full bg-azul-botao text-white"><Icone nome="arrow_upward" className="size-6" /></button>
+            </> : <>
             <Menu lado="start" itens={[...ATALHOS.map((a) => ({ nome: a.envia ? a.texto : 'Nova despesa', icone: a.icone, acao: () => usar(a) })), 'linha' as const, ...(vazia || pensando ? [] : [{ nome: 'Nova conversa', icone: 'add' as const, acao: conversa.novaConversa }]), { nome: 'Conversas anteriores', icone: 'history' as const, acao: () => setHistorico(true) }]}><button type="button" aria-label="Sugestões" className="toque grid size-11 shrink-0 place-items-center rounded-full text-azul-forte"><Icone nome="add" className="size-6" /></button></Menu>
-            <textarea ref={campo} rows={1} value={voz.ouvindo ? voz.parcial : texto} readOnly={voz.ouvindo} onChange={(e) => setTexto(e.target.value)} aria-label="Mensagem para o assistente" placeholder={voz.ouvindo ? 'Ouvindo… fale o que precisa' : 'Como posso ajudar você hoje?'} enterKeyHint="send" maxLength={4000} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); mandar(); } }} className="max-h-40 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-base outline-none" />
+            <textarea ref={campo} rows={1} value={texto} onChange={(e) => setTexto(e.target.value)} aria-label="Mensagem para o assistente" placeholder="Como posso ajudar você hoje?" enterKeyHint="send" maxLength={4000} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); mandar(); } }} className="max-h-40 min-h-11 flex-1 resize-none bg-transparent py-2.5 text-base outline-none" />
             {microfone
-              ? <button type="button" aria-label={voz.ouvindo ? 'Parar e enviar' : 'Falar'} aria-pressed={voz.ouvindo} disabled={!voz.ouvindo && !livre} onClick={voz.ouvindo ? voz.parar : voz.comecar} className={cx('grid size-11 shrink-0 place-items-center rounded-full text-white transition-opacity disabled:opacity-35', voz.ouvindo ? 'animate-pulse bg-vermelho' : 'bg-azul-botao')}><Icone nome={voz.ouvindo ? 'stop' : 'mic'} className="size-6" /></button>
+              ? <button type="button" aria-label="Falar" disabled={!livre} onClick={voz.comecar} className="grid size-11 shrink-0 place-items-center rounded-full bg-azul-botao text-white transition-opacity disabled:opacity-35"><Icone nome="mic" className="size-6" /></button>
               : <button type="submit" aria-label="Enviar" disabled={!texto.trim() || !livre} className="grid size-11 shrink-0 place-items-center rounded-full bg-azul-botao text-white transition-opacity disabled:opacity-35"><Icone nome="arrow_upward" className="size-6" /></button>}
+            </>}
           </form>
         </div>
       </div>
