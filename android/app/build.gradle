@@ -13,8 +13,10 @@ android {
     defaultConfig {
         applicationId "com.diegoukan.financas"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 1
-        versionName "1.0"
+        // Cresce a cada envio ao GitHub (número de commits), para o Android aceitar instalar por cima.
+        def codigo = (project.findProperty("codigoDaVersao") ?: "1").toString().toInteger()
+        versionCode codigo
+        versionName "1." + codigo
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

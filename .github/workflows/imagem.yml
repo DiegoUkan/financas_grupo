@@ -1,4 +1,4 @@
-# A cada envio para main: testa, monta o site, liga o contêiner de verdade e só então publica a imagem.
+# A cada envio para main: monta o app do Android, testa, monta o site com o APK junto, liga o contêiner de verdade e só então publica a imagem.
 name: Imagem do site
 on:
   push:
@@ -13,9 +13,42 @@ env:
 jobs:
   imagem:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      # A chave que assina o APK, em base64 (segredo ANDROID_CHAVE). Sem ela, o site sai sem o APK e o app do
+      # Android só se atualiza quando muda a tela; o que muda a parte Android pede instalar o APK na mão.
+      CHAVE_ANDROID: ${{ secrets.ANDROID_CHAVE }}
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # o número de commits vira o número da versão do APK
+      - uses: actions/setup-node@v5
+        if: env.CHAVE_ANDROID != ''
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v5
+        if: env.CHAVE_ANDROID != ''
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: App do Android
+        if: env.CHAVE_ANDROID != ''
+        env:
+          APPWRITE_ENDPOINT: ${{ vars.APPWRITE_ENDPOINT }}
+          APPWRITE_PROJETO: ${{ vars.APPWRITE_PROJETO }}
+          SENHA: ${{ secrets.ANDROID_CHAVE_SENHA || 'android' }}
+          NOME: ${{ vars.ANDROID_CHAVE_NOME || 'androiddebugkey' }}
+        run: |
+          npm ci --ignore-scripts
+          npm run android
+          echo "$CHAVE_ANDROID" | base64 -d > android/chave.keystore
+          printf 'arquivo=chave.keystore\nnome=%s\nsenha=%s\n' "$NOME" "$SENHA" > android/assinatura.properties
+          (cd android && ./gradlew assembleRelease --console=plain -q -PcodigoDaVersao=$(git rev-list --count HEAD))
+          rm android/chave.keystore android/assinatura.properties
+          cp android/app/build/outputs/apk/release/app-release.apk servidor/Financas.apk
+          cp dist/versao.json versao-do-apk.json
       - name: Montar
         run: >
           docker build -f servidor/Dockerfile
@@ -33,6 +66,16 @@ jobs:
           test "$(curl -s --retry 10 --retry-delay 1 --retry-all-errors -o /dev/null -w '%{http_code}' -X POST http://localhost:8095/mcp)" = 401
           curl -s -X POST -H 'Authorization: Bearer fin_falso' -d '{"id":1,"method":"ping"}' http://localhost:8095/mcp | tee /dev/stderr | grep -q 'Token inv'
           test "$(docker inspect -f '{{.State.Running}} {{.RestartCount}}' financas)" = "true 0"
+          # O app do Android acha a versão nova por aqui.
+          curl -sSf http://localhost:8095/versao.json -o versao.json
+          grep -q '"nativo":"[0-9a-f]\{12\}"' versao.json
+          if [ -n "$CHAVE_ANDROID" ]; then
+            curl -sSf http://localhost:8095/Financas.apk -o /dev/null
+            # A tela do site tem de rodar no APK que vai junto: a mesma parte Android dos dois lados.
+            test "$(grep -o '"nativo":"[^"]*"' versao.json)" = "$(grep -o '"nativo":"[^"]*"' versao-do-apk.json)"
+          else
+            test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8095/Financas.apk)" = 404
+          fi
       - name: Registro, se falhar
         if: failure()
         run: docker logs financas

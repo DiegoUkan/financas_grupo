@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { use, useEffect, useState } from 'react';
+import { use, useEffect, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
 import { toast } from 'sonner';
 import { ContextoCasca, type Tema } from '../casca/Casca.tsx';
 import { Avatar, Tela, useSair } from '../casca/Tela.tsx';
-import { nativo } from '../dados/aparelho.ts';
+import { atualizar, atualizador, procurar, SITE, useAtualizacao } from '../dados/atualizacao.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { compartilhar, podeCompartilhar } from '../dados/sistema.ts';
 import { useConfigIa } from '../dados/conversa.ts';
 import { CORES_PESSOA, type ConfigIa, type Membro, type NivelToken, type TokenIa } from '../dados/servidor.ts';
 import type { Espaco, Nivel } from '../../dominio/tipos.ts';
+import { quando } from '../../dominio/versao.ts';
 import { oQueImpede } from '../../dominio/visao.ts';
 import { nomeDaCor } from '../ui/nomes.ts';
 import { Chave, Escolha, Texto } from '../ui/Campos.tsx';
@@ -17,8 +18,6 @@ import { Icone, type NomeIcone } from '../ui/Icone.tsx';
 import { Confirmar, Janela } from '../ui/Janela.tsx';
 import { Botao, Cartao, cx, Erro, Etiqueta, Fichas, MenuMais, Ossos } from '../ui/pecas.tsx';
 
-/** Endereço do site. No app do Android só existe se foi informado ao montar. */
-const SITE = (import.meta.env['VITE_ENDERECO_DO_APP'] as string | undefined)?.replace(/\/+$/, '') ?? (nativo ? null : location.origin);
 const copiar = async (t: string, aviso: string) => { try { await navigator.clipboard.writeText(t); toast.success(aviso); } catch { toast.error('Não deu para copiar. Selecione o texto e copie.'); } };
 
 /** Duas opções que precisam de explicação, lado a lado quando cabe. */
@@ -32,6 +31,33 @@ function Opcoes<T extends string>({ rotulo, valor, mudar, itens }: { rotulo: str
         </label>
       ))}</div>
     </fieldset>
+  );
+}
+
+/** Só no app do Android: a versão aberta, se o site tem outra e o botão de atualizar. */
+function VersaoDoApp() {
+  const e = useAtualizacao(), cache = useQueryClient(), gravando = () => cache.isMutating();
+  useEffect(() => { void procurar(); }, []);
+  if (!atualizador) return null;
+  const ocupado = e.procurando || e.baixando !== null, nova = e.remota && quando(e.remota.data);
+  let situacao: ReactNode = null, botao: ReactNode = null;
+  if (!SITE) situacao = <p className="text-pretty text-fraco">Este app não sabe o endereço do site. Instale o app novo uma vez para ele passar a se atualizar sozinho.</p>;
+  else if (e.baixando !== null) situacao = <div role="status" className="flex flex-col gap-2"><p>Baixando a versão nova: {Math.round(e.baixando * 100)}%</p><div className="h-1.5 overflow-hidden rounded-full bg-linha"><div className="h-full rounded-full bg-azul transition-[width]" style={{ width: `${Math.round(e.baixando * 100)}%` }} /></div></div>;
+  else if (e.permitir) { situacao = <p className="text-pretty">Na tela que abriu, ligue a opção de permitir instalar apps do Finanças. Depois volte aqui e toque em instalar.</p>; botao = <Botao icone="download" onClick={() => void atualizar(gravando)}>Instalar</Botao>; }
+  else if (e.novidade === 'tela') { situacao = <p className="text-pretty">Há uma versão nova, de {nova}.</p>; botao = <Botao icone="download" onClick={() => void atualizar(gravando)}>Atualizar</Botao>; }
+  else if (e.novidade === 'app' && e.remota?.apk) { situacao = <p className="text-pretty">Há uma versão nova, de {nova}. Ela muda a parte do Android: o app novo é baixado e o Android pede para instalar.</p>; botao = <Botao icone="download" onClick={() => void atualizar(gravando)}>Baixar e instalar</Botao>; }
+  else if (e.novidade === 'app') situacao = <p className="text-pretty text-fraco">Há uma versão nova, de {nova}, que muda a parte do Android. O site ainda não tem o app novo para baixar.</p>;
+  else if (e.novidade === 'nada') situacao = <p className="text-fraco">Esta é a versão mais nova.</p>;
+  return (
+    <Cartao titulo="Versão do app" acoes={SITE && !ocupado && !botao && <Botao variante="texto" icone="sync" className="px-3 text-sm" onClick={() => void procurar(true)}>Procurar</Botao>}>
+      <div className="flex flex-col gap-3">
+        <div><p className="font-medium">{e.local ? `Versão de ${quando(e.local.data)}` : e.procurando ? 'Conferindo a versão' : 'Versão do app'}</p>{e.app && <p className="text-[13.5px] text-fraco">App do Android {e.app.nome}</p>}</div>
+        {e.procurando && !e.local ? <Ossos linhas={1} /> : situacao}
+        {e.voltou && <p className="text-pretty text-fraco">A última versão baixada não abriu, e o app voltou para a anterior.</p>}
+        {e.erro && <p role="alert" className="text-pretty text-vermelho">{e.erro}</p>}
+        {botao && <div>{botao}</div>}
+      </div>
+    </Cartao>
   );
 }
 
@@ -307,6 +333,7 @@ export function Ajustes() {
           <Espacos />
           <Familia />
           <Aparencia />
+          <VersaoDoApp />
           <Cartao titulo="Dados"><Atalho para="/importar" icone="upload" nome="Importar do Minhas Finanças" texto="Traga o histórico em CSV" /><Atalho para="/relatorios" icone="download" nome="Exportar" texto="Monte um relatório e baixe em planilha" /></Cartao>
         </div>
         <div className="flex min-w-0 flex-col gap-3 md:gap-4"><Assistente /><OutrasIas /></div>

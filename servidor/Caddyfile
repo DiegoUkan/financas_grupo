@@ -13,13 +13,19 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
-		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+		Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=()"
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-JP8HUuWATshC6FjWe6fsuwOA1LvmVvjrg3xRLlE3Wok='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://appwrite.diegoukan.com wss://appwrite.diegoukan.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		-Server
 	}
 
 	# Arquivo que não existe em /assets é erro de verdade; qualquer outro endereço abre o app.
 	handle /assets/* {
+		file_server
+	}
+	# O app do Android baixa daqui a versão nova quando muda a parte Android. Sem o arquivo, 404 (não a página do app).
+	handle /Financas.apk {
+		header Content-Type application/vnd.android.package-archive
+		header Content-Disposition "attachment; filename=Financas.apk"
 		file_server
 	}
 	# Outras IAs entram por aqui, com token.

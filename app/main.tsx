@@ -9,6 +9,7 @@ import { BrowserRouter } from 'react-router';
 import { toast, Toaster } from 'sonner';
 import { App } from './App.tsx';
 import { nativo } from './dados/aparelho.ts';
+import { confirmarAbertura } from './dados/atualizacao.ts';
 import { criarAppwrite } from './dados/appwrite.ts';
 import { cuidarDasBarras } from './dados/barras.ts';
 import { prepararGravacao } from './dados/consultas.ts';
@@ -43,6 +44,8 @@ const raiz = createRoot(document.getElementById('raiz')!);
 servidor().then(
   (s) => {
     prepararGravacao(cache, s);
+    // A versão baixada do site abriu: ela fica valendo. Sem isso, a próxima abertura volta para a anterior.
+    setTimeout(confirmarAbertura, 1500);
     raiz.render(
       <StrictMode>
         <PersistQueryClientProvider client={cache} persistOptions={{ persister: guarda, maxAge: SEMANA, dehydrateOptions: { shouldDehydrateQuery: (q) => defaultShouldDehydrateQuery(q) && q.queryKey[0] !== 'conversas' }, buster: `v2${s.demonstracao ? '-demo' : ''}` }} onSuccess={() => {

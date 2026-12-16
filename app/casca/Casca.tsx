@@ -1,8 +1,9 @@
-import { onlineManager } from '@tanstack/react-query';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
-import { createContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { aparelho } from '../dados/aparelho.ts';
+import { avisarVersaoNova, iniciarAtualizacao, useAtualizacao } from '../dados/atualizacao.ts';
 import { useLancarAvisos } from '../dados/avisos.ts';
 import { useGerarFixas } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
@@ -49,6 +50,10 @@ export function Casca({ children }: { children: ReactNode }) {
   const [nomes, setNomes] = useState(() => localStorage.getItem('menu') === 'nomes'), [gaveta, setGaveta] = useState(false), [escuro, setEscuro] = useState(() => aplicarTema()), [tema, setTema] = useState(() => (localStorage.getItem('tema') ?? 'sistema') as Tema), [oculto, setOculto] = useState(() => aplicarOculto());
   const { pathname } = useLocation(), online = useOnline();
   useGerarFixas(); useLancarAvisos();
+  // Versão nova no site: avisa com o botão de atualizar.
+  const atualizacao = useAtualizacao(), cache = useQueryClient(), aviso = useRef({});
+  useEffect(() => iniciarAtualizacao(), []);
+  useEffect(() => avisarVersaoNova(atualizacao, () => cache.isMutating(), aviso.current), [atualizacao, cache]);
   // Tocar no aviso de "lançado" ou "para conferir" abre a tela certa.
   const irPara = useNavigate();
   useEffect(() => { if (!aparelho) return; const h = aparelho.addListener('abrir', ({ rota }) => { if (rota.startsWith('/')) void irPara(rota); }); return () => { void h.then((x) => x.remove()); }; }, [irPara]);

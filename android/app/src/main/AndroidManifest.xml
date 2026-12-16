@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Para pedir que o Android não ponha o app para dormir e segure os avisos do banco. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Para instalar a versão nova do app baixada do próprio site. O Android sempre pede a confirmação da pessoa. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Para listar os apps instalados quando a pessoa escolhe de quais bancos ler os avisos. -->
     <queries>
