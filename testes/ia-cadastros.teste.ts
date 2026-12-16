@@ -160,3 +160,24 @@ test('lançamentos: subcategoria com o mesmo nome em duas mães (Carro e Transpo
   const troca = await feito('alterar_lancamentos', { refs: [c.lancamentos[0]!.ref], mudancas: { categoria: 'Carro › Combustível' } });
   assert.equal(linhas<Lancamento>(troca.ops, 'lancamentos', 'atualizar')[0]!.categoria_id, carro.id);
 });
+
+test('consultar_habitos: valores e contas mais usados em lançamentos parecidos', async () => {
+  const { usar, feito } = await cenario();
+  for (const [valor, conta] of [[1.7, 'Nubank'], [1.7, 'Nubank'], [1.7, 'Nubank'], [0.85, 'Nubank'], [0.85, 'Carteira'], [2.55, 'Nubank']] as const) {
+    await feito('criar_lancamentos', { itens: [{ tipo: 'despesa', descricao: 'Café', valor, conta }] });
+  }
+  const r = JSON.parse((await usar('consultar_habitos', { descricao: 'um café para mim' })).texto) as { parecidos: number; valores: { valor: string; vezes: number }[]; contas: { nome: string; vezes: number }[]; descricoes: { descricao: string }[] };
+  assert.equal(r.parecidos, 6);
+  assert.deepEqual(r.valores.map((v) => [v.valor.replace(/\s/g, ' '), v.vezes]), [['R$ 1,70', 3], ['R$ 0,85', 2], ['R$ 2,55', 1]]);
+  // Nome curto; o espaço só entra quando outra conta tem o mesmo nome.
+  assert.deepEqual(r.contas.map((c) => c.nome), ['Nubank', 'Carteira']);
+  assert.equal(r.descricoes[0]!.descricao, 'Café');
+  // O nome completo que a IA vê acha o cartão, e não a conta do mesmo banco.
+  const noCartao = await usar('criar_lancamentos', { itens: [{ tipo: 'despesa', descricao: 'Café', valor: 1.7, conta: 'Nubank (cartão, Casa)' }] });
+  assert.match(noCartao.plano!.linhas[0]!.detalhe, /Nubank \(cartão/);
+  // Nada parecido: diz isso e mostra as contas mais usadas em geral.
+  const nada = JSON.parse((await usar('consultar_habitos', { descricao: 'helicóptero' })).texto) as { parecidos: number; contas_mais_usadas: unknown[]; dica: string };
+  assert.equal(nada.parecidos, 0);
+  assert.ok(nada.contas_mais_usadas.length > 0);
+  assert.match(nada.dica, /Nada parecido/);
+});

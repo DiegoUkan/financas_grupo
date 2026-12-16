@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { nomeDoDia } from '../../dominio/mes.ts';
+import { ehOutro, juntar, separarOpcoes } from '../../dominio/opcoes.ts';
 import { Tela } from '../casca/Tela.tsx';
 import { useOnline } from '../casca/Casca.tsx';
 import { useSessao } from '../dados/contexto.tsx';
@@ -16,15 +17,6 @@ const ATALHOS: { icone: NomeIcone; tom: string; texto: string; envia?: boolean }
   { icone: 'remove', tom: 'bg-vermelho-leve text-vermelho', texto: 'Gastei ' }, { icone: 'credit_card', tom: 'bg-azul-leve text-azul-forte', texto: 'Qual é o total das minhas faturas?', envia: true },
 ];
 const EXEMPLOS = ['Quais despesas ainda vencem este mês?', 'Crie a categoria Pets com a subcategoria Ração', 'Passei 500 reais do Nubank para a Carteira'];
-
-/** A IA termina uma pergunta com "[opções: A | B | C]": a linha some do texto e vira botões. */
-const OPCOES = /\n?[ \t]*\[\s*op[çc](?:õ|o)es\s*:\s*([^\]\n]+)\]\s*$/i;
-function separar(texto: string): { texto: string; opcoes: string[] } {
-  const m = OPCOES.exec(texto);
-  if (!m) return { texto, opcoes: [] };
-  return { texto: texto.slice(0, m.index).trimEnd(), opcoes: m[1]!.split('|').map((o) => o.replace(/\*\*/g, '').trim()).filter(Boolean).slice(0, 5) };
-}
-const ehOutro = (o: string) => /^outr[oa]s?\b|^nenhum/i.test(o);
 
 /** Só negrito, listas e quebras de linha. O texto da IA nunca vira HTML. */
 function Formatado({ texto }: { texto: string }) {
@@ -42,6 +34,37 @@ function Formatado({ texto }: { texto: string }) {
   return <div className="flex flex-col gap-2 text-pretty">{blocos}</div>;
 }
 const hora = (q: number) => new Date(q).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+/**
+ * Mensagem da IA. Na última, cada pergunta mostra os botões dela logo abaixo: com uma pergunta, tocar já manda;
+ * com várias, escolhe uma de cada e, ao completar, manda tudo junto ("R$ 1,70 e Nubank").
+ */
+function DaIa({ texto, quando, ativa, livre, mandar, escrever }: { texto: string; quando: number; ativa: boolean; livre: boolean; mandar: (t: string) => void; escrever: (t: string) => void }) {
+  const partes = separarOpcoes(texto), grupos = partes.filter((p) => p.opcoes.length).length, [escolhas, setEscolhas] = useState<Record<number, string>>({});
+  const indice = partes.map((_, n) => partes.slice(0, n + 1).filter((p) => p.opcoes.length).length - 1);
+  const emOrdem = (e: Record<number, string>) => Object.keys(e).map(Number).sort((x, y) => x - y).map((k) => e[k]!);
+  const tocar = (k: number, o: string) => {
+    if (ehOutro(o)) { const outras = emOrdem(Object.fromEntries(Object.entries(escolhas).filter(([x]) => Number(x) !== k))); escrever(outras.length ? `${juntar(outras)}, ` : ''); return; }
+    if (grupos === 1) { mandar(o); return; }
+    const novas = { ...escolhas, [k]: o };
+    setEscolhas(novas);
+    if (Object.keys(novas).length === grupos) mandar(juntar(emOrdem(novas)));
+  };
+  return (
+    <div className="flex max-w-[85%] flex-col gap-2 self-start rounded-3xl rounded-bl-lg border border-linha/70 bg-papel px-4 py-2.5">
+      {partes.map((p, n) => (
+        <Fragment key={n}>
+          {p.texto && <Formatado texto={p.texto} />}
+          {ativa && p.opcoes.length > 0 && (
+            <div role="group" aria-label={p.texto.replace(/\*\*/g, '').split('\n').at(-1) || 'Respostas sugeridas'} className="flex flex-wrap gap-2 pb-0.5">
+              {p.opcoes.map((o) => { const sua = escolhas[indice[n]!] === o; return <button key={o} type="button" aria-pressed={grupos > 1 ? sua : undefined} disabled={!livre && !ehOutro(o)} onClick={() => tocar(indice[n]!, o)} className={cx('min-h-10 rounded-full border px-4 font-medium transition-colors disabled:opacity-55', sua ? 'border-azul-botao bg-azul-botao text-white' : 'border-azul/60 bg-papel text-azul-forte hover:bg-azul-leve')}>{o}</button>; })}
+            </div>
+          )}
+        </Fragment>
+      ))}
+      <time className="-mt-1.5 block text-right text-[12px] text-fraco">{hora(quando)}</time>
+    </div>
+  );
+}
 const diaDe = (q: number) => { const d = new Date(q); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 /** O primeiro pedido da pessoa dá nome à conversa. */
 const tituloDe = (x: Sessao) => { for (const i of x.itens) if (i.de === 'eu') return i.texto; return 'Conversa'; };
@@ -129,17 +152,12 @@ export function Assistente() {
         )}
         {!vazia && <ol className="flex flex-1 flex-col justify-end gap-3" aria-live="polite">
           {itens.map((i, n) => {
-            const dia = diaDe(i.quando), novoDia = n === 0 || diaDe(itens[n - 1]!.quando) !== dia, ultimo = n === itens.length - 1, { texto: escrito, opcoes } = i.de === 'ia' ? separar(i.texto) : { texto: 'texto' in i ? i.texto : '', opcoes: [] };
+            const dia = diaDe(i.quando), novoDia = n === 0 || diaDe(itens[n - 1]!.quando) !== dia, ultimo = n === itens.length - 1;
             return (
               <li key={i.id} className="flex flex-col gap-3">
                 {novoDia && <p className="pt-2 text-center text-[13px] text-fraco">{nomeDoDia(dia)}</p>}
-                {i.de === 'acao' ? <Acao item={i} conversa={conversa} /> : i.de === 'link' ? <Link to={i.para} className="flex min-h-12 items-center gap-2.5 self-start rounded-full bg-azul-botao px-5 font-semibold text-white hover:brightness-110"><Icone nome="query_stats" />{i.nome}</Link> : i.de === 'erro' ? <div className="max-w-[92%] self-start"><Erro erro={new Error(i.texto)} /></div> : (
-                  <div className={cx('max-w-[85%] rounded-3xl px-4 py-2.5', i.de === 'eu' ? 'self-end rounded-br-lg bg-azul-leve' : 'self-start rounded-bl-lg border border-linha/70 bg-papel')}><Formatado texto={escrito} /><time className="mt-0.5 block text-right text-[12px] text-fraco">{hora(i.quando)}</time></div>
-                )}
-                {ultimo && opcoes.length > 0 && !pensando && (
-                  <div role="group" aria-label="Respostas sugeridas" className="flex max-w-[92%] flex-wrap gap-2 self-start">
-                    {opcoes.map((o) => <button key={o} type="button" disabled={!livre && !ehOutro(o)} onClick={() => (ehOutro(o) ? escrever('') : mandar(o))} className="min-h-10 rounded-full border border-azul/60 bg-papel px-4 font-medium text-azul-forte transition-colors hover:bg-azul-leve disabled:opacity-55">{o}</button>)}
-                  </div>
+                {i.de === 'acao' ? <Acao item={i} conversa={conversa} /> : i.de === 'link' ? <Link to={i.para} className="flex min-h-12 items-center gap-2.5 self-start rounded-full bg-azul-botao px-5 font-semibold text-white hover:brightness-110"><Icone nome="query_stats" />{i.nome}</Link> : i.de === 'erro' ? <div className="max-w-[92%] self-start"><Erro erro={new Error(i.texto)} /></div> : i.de === 'ia' ? <DaIa texto={i.texto} quando={i.quando} ativa={ultimo && !pensando} livre={livre} mandar={(t) => mandar(t)} escrever={escrever} /> : (
+                  <div className="max-w-[85%] self-end rounded-3xl rounded-br-lg bg-azul-leve px-4 py-2.5"><Formatado texto={i.texto} /><time className="mt-0.5 block text-right text-[12px] text-fraco">{hora(i.quando)}</time></div>
                 )}
               </li>
             );

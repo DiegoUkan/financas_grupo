@@ -13,7 +13,7 @@ type Pedido = { jsonrpc?: string; id?: string | number | null; method?: string; 
 export type RespostaMcp = { http: number; json: unknown };
 
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const LE = ['consultar_lancamentos', 'consultar_saldos', 'consultar_orcamentos_e_metas', 'consultar_cadastros'], CRIA = ['criar_lancamentos', 'pagar_fatura'], MUDA = ['alterar_lancamentos', 'excluir_lancamentos', 'gerenciar_fatura'];
+const LE = ['consultar_lancamentos', 'consultar_habitos', 'consultar_saldos', 'consultar_orcamentos_e_metas', 'consultar_cadastros'], CRIA = ['criar_lancamentos', 'pagar_fatura'], MUDA = ['alterar_lancamentos', 'excluir_lancamentos', 'gerenciar_fatura'];
 /** O token de lançar também cria cadastros, mas não muda nem apaga: nele, só estas ações. */
 const SO_CRIAR: Record<string, string[]> = { gerenciar_categorias: ['criar'], gerenciar_contas: ['criar'], gerenciar_orcamentos: ['criar'], gerenciar_metas: ['criar', 'guardar'] };
 const permitidas = (n: Nivel) => [...LE, ...(n === 'leitura' ? [] : [...CRIA, ...Object.keys(SO_CRIAR)]), ...(n === 'tudo' ? MUDA : [])];

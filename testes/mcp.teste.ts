@@ -21,8 +21,8 @@ test('mcp: apresenta, lista conforme o nível e responde avisos sem corpo', asyn
   assert.deepEqual(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, e), { http: 202, json: null });
   assert.equal((await pedir('inventado')).error!.code, -32601);
   assert.equal((await atender([], e)).http, 400);
-  assert.equal((await pedir('tools/list')).result.tools.length, 5);
-  assert.deepEqual([ferramentasDe('lancar').length, ferramentasDe('tudo').length], [11, 14]);
+  assert.equal((await pedir('tools/list')).result.tools.length, 6);
+  assert.deepEqual([ferramentasDe('lancar').length, ferramentasDe('tudo').length], [12, 15]);
   assert.ok(ferramentasDe('tudo').find((f) => f.name === 'excluir_lancamentos')!.annotations);
 });
 

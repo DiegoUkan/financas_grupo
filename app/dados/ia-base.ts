@@ -55,9 +55,12 @@ export function achar<T>(itens: T[], nome: (x: T) => string, pedido: unknown, oq
 /**
  * `mexer`: só as contas de espaços em que a pessoa pode gravar. `arquivadas`: inclui as arquivadas.
  * Primeiro pelo nome curto ("Nubank", "Nubank (cartão)"); se o mesmo nome existir em dois espaços, pelo nome com o espaço.
+ * Um nome exato vale antes de qualquer aproximação: "Nubank (cartão, Casa)" é o cartão, não a conta Nubank.
  */
 export function conta(a: Acesso, nome: unknown, mexer = false, arquivadas = false) {
   const cs = a.contas.filter((c) => (arquivadas || !c.arquivada) && (!mexer || pode(a, c.espaco_id))), curto = (c: Conta) => (c.tipo === 'cartao' ? `${c.nome} (cartão)` : c.nome);
+  const p = plano(String(nome ?? '')), exata = cs.filter((c) => plano(curto(c)) === p || plano(rotulo(a, c)) === p);
+  if (p && exata.length === 1) return exata[0]!;
   try { return achar(cs, curto, nome, 'A conta'); } catch { return achar(cs, (c) => rotulo(a, c), nome, 'A conta'); }
 }
 /** "Mãe › Filha", para subcategorias com o mesmo nome em mães diferentes. */

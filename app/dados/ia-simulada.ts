@@ -6,6 +6,8 @@ const CATEGORIAS: [RegExp, string][] = [[/mercado|feira|padaria/, 'Mercado'], [/
 let n = 0;
 const chamar = (nome: string, dados: object): MensagemIa => ({ role: 'assistant', content: null, tool_calls: [{ id: `demo${++n}`, type: 'function', function: { name: nome, arguments: JSON.stringify(dados) } }] });
 const dizer = (content: string): MensagemIa => ({ role: 'assistant', content });
+/** "lance um café para mim" vira "café". */
+const descricaoDe = (p: string) => p.trim().replace(/^(lance|lança|anota|anote|registra|registre)\s+(um|uma|o|a)?\s*/i, '').replace(/\s+(pra|para) mim$/i, '').trim() || 'gasto';
 const valorDe = (p: string) => Number((/(\d[\d.]*(?:,\d{1,2})?)/.exec(p)?.[1] ?? '').replace(/\./g, '').replace(',', '.'));
 
 export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
@@ -19,6 +21,12 @@ export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
     if (t.startsWith('Feito:')) return dizer('Pronto. Se algo saiu errado, dá para desfazer logo acima.');
     if (t.includes('recusou')) return dizer('Tudo bem, não mudei nada.');
     if (chamou.at(-1) === 'abrir_relatorio') return dizer('Seu relatório está pronto, é só abrir.');
+    // Pedido sem valor: pergunta valor e conta, com o que a pessoa mais usa naquilo.
+    if (chamou.at(-1) === 'consultar_habitos') {
+      const hb = JSON.parse(t) as { valores?: { valor: string }[]; contas?: { nome: string }[]; contas_mais_usadas?: { nome: string }[] }, o = descricaoDe(pedido);
+      const valores = hb.valores?.length ? hb.valores.slice(0, 3).map((v) => v.valor) : ['R$ 5,00', 'R$ 10,00'], contas = (hb.contas?.length ? hb.contas : hb.contas_mais_usadas ?? []).slice(0, 3).map((c) => c.nome);
+      return dizer(`Quanto foi o **${o}**?\n[opções: ${[...valores, 'Outro'].join(' | ')}]\nEm qual conta?\n[opções: ${(contas.length ? contas : ['Nubank']).join(' | ')}]`);
+    }
     const j = JSON.parse(t) as { saidas?: string; quantidade?: number; saldo_atual?: string; previsto_no_fim_do_mes?: string; cartoes?: { nome: string; falta_pagar: string; vence_em: string }[]; lancamentos?: { ref: string; descricao: string; valor: string; data: string; situacao: string }[] };
     if (/exclu|apag/.test(p) && j.lancamentos?.length) return chamar('excluir_lancamentos', { refs: [j.lancamentos[0]!.ref] });
     if (/efetiv|marc|paguei/.test(p) && j.lancamentos?.length) return chamar('alterar_lancamentos', { refs: j.lancamentos.filter((l) => l.situacao === 'pendente' && l.data <= hoje).map((l) => l.ref).slice(0, 10), mudancas: { pago: true } });
@@ -27,6 +35,10 @@ export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
     if (/venc/.test(p)) return dizer(j.lancamentos?.length ? `Ainda vencem neste mês:\n${j.lancamentos.map((l) => `- **${l.descricao}**, ${l.valor.replace('-', '')}, dia ${l.data.slice(8)}`).join('\n')}` : 'Nada a vencer neste mês.');
     return dizer(`Você gastou **${j.saidas}** em ${j.quantidade} lançamentos neste mês.`);
   }
+  // Resposta às perguntas de valor e conta ("R$ 7,50 e Nubank"): lança com a descrição do pedido anterior.
+  const perguntou = mensagens.slice(0, i).findLast((m) => m.role === 'assistant' && m.content)?.content ?? '', doHabito = /^Quanto foi o \*\*(.+?)\*\*\?/.exec(perguntou)?.[1];
+  if (doHabito && valor > 0) return chamar('criar_lancamentos', { itens: [{ tipo: 'despesa', descricao: doHabito.charAt(0).toUpperCase() + doHabito.slice(1), valor, conta: pedido.split(/ e /).at(-1)!.trim() }] });
+  if (/^(lance|lanca|anota|anote|registra|registre)\b/.test(p) && !(valor > 0)) return chamar('consultar_habitos', { descricao: descricaoDe(pedido) });
   if (/relatorio|grafico/.test(p)) return chamar('abrir_relatorio', { de: `${mes.slice(0, 4)}-01-01`, ate, tipo: 'despesa', agrupar: 'categoria' });
   if (/venc/.test(p)) return chamar('consultar_lancamentos', { de: hoje, ate, situacao: 'pendentes', tipo: 'despesa' });
   if (/efetiv|marc/.test(p)) return chamar('consultar_lancamentos', { de, ate: hoje, situacao: 'pendentes', tipo: 'despesa' });
