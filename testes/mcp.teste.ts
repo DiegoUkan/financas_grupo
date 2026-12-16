@@ -21,8 +21,8 @@ test('mcp: apresenta, lista conforme o nível e responde avisos sem corpo', asyn
   assert.deepEqual(await atender({ jsonrpc: '2.0', method: 'notifications/initialized' }, e), { http: 202, json: null });
   assert.equal((await pedir('inventado')).error!.code, -32601);
   assert.equal((await atender([], e)).http, 400);
-  assert.equal((await pedir('tools/list')).result.tools.length, 4);
-  assert.deepEqual([ferramentasDe('lancar').length, ferramentasDe('tudo').length], [8, 10]);
+  assert.equal((await pedir('tools/list')).result.tools.length, 5);
+  assert.deepEqual([ferramentasDe('lancar').length, ferramentasDe('tudo').length], [11, 14]);
   assert.ok(ferramentasDe('tudo').find((f) => f.name === 'excluir_lancamentos')!.annotations);
 });
 
@@ -32,6 +32,11 @@ test('mcp: o nível é conferido na hora de usar, não só na lista', async () =
   assert.ok(r.erro && /não permite/.test(r.texto)); assert.equal(await total(l), antes);
   const c = await cenario('lancar'); assert.equal((await c.usar('criar_lancamentos', item)).erro, false); assert.equal(await total(c), antes + 1);
   assert.ok((await c.usar('excluir_lancamentos', { refs: ['#x'] })).erro);
+  // Com o token de lançar, cria categoria mas não apaga; a lista de ações já vem só com as de criar.
+  assert.equal((await c.usar('gerenciar_categorias', { acao: 'criar', nome: 'Pets' })).erro, false);
+  const recusa = await c.usar('gerenciar_categorias', { acao: 'excluir', categoria: 'Pets' });
+  assert.ok(recusa.erro && /só permite criar/.test(recusa.texto), recusa.texto);
+  assert.deepEqual((ferramentasDe('lancar').find((f) => f.name === 'gerenciar_categorias')!.inputSchema.properties as Record<string, { enum?: string[] }>)['acao']!.enum, ['criar']);
 });
 
 test('mcp: consulta em uma chamada, altera e exclui em outra, e não mexe onde a pessoa só vê', async () => {

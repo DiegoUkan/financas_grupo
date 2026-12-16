@@ -5,7 +5,7 @@ import { toast } from 'sonner';
 import { bancoPeloNome } from '../../dominio/bancos.ts';
 import { nomeDoDia } from '../../dominio/mes.ts';
 import { Tela } from '../casca/Tela.tsx';
-import { aparelho, nomeDoApp, nomeDoPacote } from '../dados/aparelho.ts';
+import { aparelho, nativo, nomeDoApp, nomeDoPacote } from '../dados/aparelho.ts';
 import { lancaSozinho, mudarLancaSozinho, useAparelho, useAvisos, type Pronto } from '../dados/avisos.ts';
 import { useCategorias, useContas } from '../dados/consultas.ts';
 import { useSessao } from '../dados/contexto.tsx';
@@ -16,6 +16,7 @@ import { Botao, Cartao, Etiqueta, Ossos, Selo, Valor, Vazio } from '../ui/pecas.
 import { opcoesDeConta } from './FormLancamento.tsx';
 
 const hora = (q: number) => new Date(q).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const quandoFoi = (q: number) => { const d = new Date(q), h = new Date(); return d.toDateString() === h.toDateString() ? `hoje às ${hora(q)}` : `em ${d.toLocaleDateString('pt-BR', { day: 'numeric', month: 'numeric' })} às ${hora(q)}`; };
 
 function Apps({ escolhidos, aoFechar }: { escolhidos: string[]; aoFechar: () => void }) {
   const cache = useQueryClient(), q = useQuery({ queryKey: ['aparelho', 'apps'], queryFn: async () => (await aparelho!.apps()).apps, networkMode: 'always', staleTime: 0 }), [marcados, setMarcados] = useState(new Set(escolhidos)), [todos, setTodos] = useState(false);
@@ -55,19 +56,42 @@ export function Avisos() {
   const estado = useAparelho(), avisos = useAvisos(), [escolher, setEscolher] = useState(false), [sozinho, setSozinho] = useState(lancaSozinho), [verOutros, setVerOutros] = useState(false), e = estado.data;
   if (!aparelho) return <Tela titulo="Avisos do banco" semMes semNovo larga={false}><Cartao><Vazio icone="notifications" titulo="Só no app do Android">A leitura dos avisos do banco funciona no app instalado no celular.</Vazio></Cartao></Tela>;
   const pronto = e?.permitido && e.apps.length > 0;
+  const permitir = () => { void aparelho!.pedirPermissao().then(() => estado.refetch()); };
+  const ligarSozinho = async (v: boolean) => {
+    // Para mostrar o que foi lançado, o Android 13 em diante pede licença para notificar.
+    if (v && e && !e.avisar) await aparelho!.pedirAvisar().catch(() => null);
+    mudarLancaSozinho(v); setSozinho(v); void estado.refetch();
+  };
   return (
     <Tela titulo="Avisos do banco" semMes semNovo larga={false} acoes={pronto ? [{ nome: 'Escolher apps', icone: 'smart_toy', acao: () => setEscolher(true) }, { nome: 'Permissão do Android', icone: 'settings', acao: () => { void aparelho!.pedirPermissao(); } }] : []}>
-      {!e ? <Cartao><Ossos linhas={3} /></Cartao> : !e.permitido ? (
-        <Cartao><div className="flex flex-col items-center gap-4 py-6 text-center"><span className="grid size-16 place-items-center rounded-full bg-azul-leve text-azul-forte"><Icone nome="notifications" className="size-8" /></span><h2 className="text-xl font-semibold">Lance sem digitar</h2><p className="max-w-96 text-pretty text-fraco">Quando o banco avisar uma compra ou um Pix, o app prepara o lançamento. Você só confere.</p>
-          <ul className="flex max-w-96 flex-col gap-2.5 text-left">{(['Só lê os apps que você escolher.', 'Só guarda avisos com valor em reais.', 'O texto do aviso não sai deste celular.'] as const).map((t) => <li key={t} className="flex gap-2.5"><Icone nome="check" className="mt-0.5 size-5 text-verde" />{t}</li>)}</ul>
-          <Botao onClick={() => { void aparelho!.pedirPermissao().then(() => estado.refetch()); }}>Permitir no Android</Botao>
-          <details className="max-w-96 text-left text-sm text-fraco"><summary className="cursor-pointer text-center font-medium text-azul-forte">O Android não deixou ligar?</summary><p className="pt-2 text-pretty">Em apps instalados fora da loja, o Android pede um passo a mais: abra os dados do app, toque nos três pontos no alto e escolha "Permitir configurações restritas". Depois volte aqui.</p><Botao variante="suave" className="mt-3" onClick={() => { void aparelho!.abrirDadosDoApp(); }}>Abrir dados do app</Botao></details>
+      {!e ? <Cartao><Ossos linhas={3} /></Cartao> : !e.permitido ? <>
+        <Cartao><div className="flex flex-col items-center gap-4 py-6 text-center"><span className="grid size-16 place-items-center rounded-full bg-azul-leve text-azul-forte"><Icone nome="notifications" className="size-8" /></span><h2 className="text-xl font-semibold">Lance sem digitar</h2><p className="max-w-96 text-pretty text-fraco">Quando o banco avisar uma compra ou um Pix, o app lança na hora, mesmo fechado. O que ele não tiver certeza espera você conferir.</p>
+          <ul className="flex max-w-96 flex-col gap-2.5 text-left">{(['Só lê os apps que você escolher.', 'Só guarda avisos com valor em reais.', 'O texto do aviso só vai ao seu servidor, e não fica guardado lá.'] as const).map((t) => <li key={t} className="flex gap-2.5"><Icone nome="check" className="mt-0.5 size-5 text-verde" />{t}</li>)}</ul>
+          <Botao onClick={permitir}>Permitir no Android</Botao>
         </div></Cartao>
-      ) : !e.apps.length ? <Cartao><Vazio icone="notifications" titulo="De quais bancos?" acao={<Botao onClick={() => setEscolher(true)}>Escolher apps</Botao>}>Escolha os apps que mandam avisos de compra e Pix.</Vazio></Cartao> : <>
-        {avisos.carregando ? <Cartao><Ossos linhas={4} /></Cartao> : avisos.prontos.length ? <ul className="grid grid-cols-1 gap-3 md:gap-4">{avisos.prontos.map((p) => <Item key={p.aviso.id} p={p} avisos={avisos} />)}</ul> : <Cartao><Vazio icone="done_all" titulo="Tudo lançado">Quando chegar um aviso novo, ele aparece aqui.</Vazio></Cartao>}
-        <Cartao>
-          <Chave rotulo="Lançar sozinho" dica="O que o app reconhecer sem dúvida entra sem perguntar, assim que você abrir o app. O resto espera aqui." ligado={sozinho} mudar={(v) => { mudarLancaSozinho(v); setSozinho(v); }} />
+        <Cartao titulo="A chave ficou cinza ou o Android disse que é restrito?">
+          <p className="text-pretty text-fraco">Em apps instalados fora da loja, o Android esconde essa permissão até você liberar. É só uma vez:</p>
+          <ol className="mt-3 flex flex-col gap-2.5">{([
+            'Toque em Permitir no Android e tente ligar a chave do Finanças. Se aparecer "Configuração restrita", toque em OK.',
+            'Toque em Abrir dados do app, logo abaixo.',
+            'Toque nos três pontos no canto de cima e em "Permitir configurações restritas". Confirme com a digital ou a senha do celular.',
+            'Volte aqui, toque em Permitir no Android e ligue a chave.',
+          ] as const).map((t, i) => <li key={t} className="flex gap-3"><span className="grid size-6.5 shrink-0 place-items-center rounded-full bg-azul-leve text-sm font-semibold text-azul-forte">{i + 1}</span><span className="text-pretty">{t}</span></li>)}</ol>
+          <p className="mt-3 text-sm text-pretty text-fraco">Os três pontos só aparecem depois da tentativa do passo 1.</p>
+          <div className="mt-4 flex flex-wrap gap-2"><Botao variante="suave" onClick={() => { void aparelho!.abrirDadosDoApp(); }}>Abrir dados do app</Botao><Botao variante="texto" onClick={permitir}>Permitir no Android</Botao></div>
         </Cartao>
+      </> : !e.apps.length ? <Cartao><Vazio icone="notifications" titulo="De quais bancos?" acao={<Botao onClick={() => setEscolher(true)}>Escolher apps</Botao>}>Escolha os apps que mandam avisos de compra e Pix.</Vazio></Cartao> : <>
+        <Cartao>
+          <Chave rotulo="Lançar sozinho" dica="O que o app reconhecer sem dúvida entra na hora, mesmo com o app fechado, e o celular mostra o que lançou. O resto espera aqui." ligado={sozinho} mudar={(v) => { void ligarSozinho(v); }} />
+          {sozinho && nativo && <ul className="mt-3 flex flex-col gap-2.5 border-t border-linha/70 pt-3 text-sm">
+            {e.ligado
+              ? <li className="flex gap-2.5"><Icone nome="check_circle" className="size-5 shrink-0 text-verde" /><span className="text-pretty">Ligado neste celular. {e.ultimo ? `O servidor respondeu ${quandoFoi(e.ultimo)}.` : 'Esperando o primeiro aviso.'}</span></li>
+              : <li className="flex gap-2.5"><Icone nome="sync" className="size-5 shrink-0 text-fraco" /><span className="text-pretty text-fraco">Ligando ao servidor. Precisa de internet uma vez; até lá, o app lança quando você abre.</span></li>}
+            {!e.bateria && <li className="flex flex-col gap-2 rounded-2xl bg-ambar-leve px-3.5 py-3 text-ambar"><span className="flex gap-2.5"><Icone nome="warning" className="size-5 shrink-0" /><span className="text-pretty">O Android pode pôr o app para dormir e segurar os avisos até você abrir. Deixe o Finanças sem restrição de bateria.</span></span><Botao variante="suave" className="self-start" onClick={() => { void aparelho!.pedirBateria().then(() => estado.refetch()); }}>Tirar a restrição</Botao></li>}
+            {!e.avisar && <li className="flex flex-col gap-2 rounded-2xl bg-manso px-3.5 py-3"><span className="flex gap-2.5"><Icone nome="notifications" className="size-5 shrink-0 text-fraco" /><span className="text-pretty text-fraco">Os lançamentos entram, mas o celular não pode mostrar o que lançou.</span></span><Botao variante="suave" className="self-start" onClick={() => { void aparelho!.pedirAvisar().then(() => estado.refetch()); }}>Permitir notificações</Botao></li>}
+          </ul>}
+        </Cartao>
+        {avisos.carregando ? <Cartao><Ossos linhas={4} /></Cartao> : avisos.prontos.length ? <ul className="grid grid-cols-1 gap-3 md:gap-4">{avisos.prontos.map((p) => <Item key={p.aviso.id} p={p} avisos={avisos} />)}</ul> : <Cartao><Vazio icone="done_all" titulo="Tudo lançado">Quando chegar um aviso que precise de você, ele aparece aqui.</Vazio></Cartao>}
         {avisos.outros.length > 0 && <Cartao titulo="Avisos sem lançamento" sub="Faturas, propaganda e o que o app não entendeu" acoes={<span className="mr-3"><Etiqueta>{avisos.outros.length}</Etiqueta></span>}>
           {verOutros && <ul>{avisos.outros.map((a) => <li key={a.id} className="border-b border-linha/70 py-2.5 text-sm last:border-0"><b className="font-medium">{nomeDoApp(a)}</b> <span className="text-fraco">{hora(a.quando)}</span><p className="text-pretty text-fraco">{a.texto}</p></li>)}</ul>}
           <div className="-mx-3 flex"><Botao variante="texto" className="px-3 text-sm" onClick={() => setVerOutros(!verOutros)}>{verOutros ? 'Esconder' : 'Ver'}</Botao><Botao variante="texto" className="px-3 text-sm" onClick={() => { void avisos.remover(avisos.outros.map((a) => a.id)); }}>Limpar</Botao></div>

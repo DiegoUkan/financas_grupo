@@ -25,7 +25,6 @@ export const MENU: ({ para: string; nome: string; icone: NomeIcone | 'estrela' }
   { para: '/categorias', nome: 'Categorias', icone: 'sell' }, 'linha',
   { para: '/assistente', nome: 'Assistente', icone: 'estrela' },
   ...(aparelho ? [{ para: '/avisos', nome: 'Avisos do banco', icone: 'notifications' } as const] : []), 'linha',
-  { para: '/importar', nome: 'Importar', icone: 'upload' },
   { para: '/ajustes', nome: 'Ajustes', icone: 'settings' },
 ];
 const Figura = ({ nome }: { nome: NomeIcone | 'estrela' }) => (nome === 'estrela' ? <Estrela className="size-6" /> : <Icone nome={nome} className="size-6" />);
@@ -50,6 +49,9 @@ export function Casca({ children }: { children: ReactNode }) {
   const [nomes, setNomes] = useState(() => localStorage.getItem('menu') === 'nomes'), [gaveta, setGaveta] = useState(false), [escuro, setEscuro] = useState(() => aplicarTema()), [tema, setTema] = useState(() => (localStorage.getItem('tema') ?? 'sistema') as Tema), [oculto, setOculto] = useState(() => aplicarOculto());
   const { pathname } = useLocation(), online = useOnline();
   useGerarFixas(); useLancarAvisos();
+  // Tocar no aviso de "lançado" ou "para conferir" abre a tela certa.
+  const irPara = useNavigate();
+  useEffect(() => { if (!aparelho) return; const h = aparelho.addListener('abrir', ({ rota }) => { if (rota.startsWith('/')) void irPara(rota); }); return () => { void h.then((x) => x.remove()); }; }, [irPara]);
   useEffect(() => { setGaveta(false); scrollTo(0, 0); }, [pathname]);
   useEffect(() => { const f = () => setEscuro(aplicarTema()); doSistema.addEventListener('change', f); return () => doSistema.removeEventListener('change', f); }, []);
   const valor = useMemo(() => {

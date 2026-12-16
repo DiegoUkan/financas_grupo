@@ -1,4 +1,4 @@
-import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
+import { defaultShouldDehydrateQuery, MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import { createAsyncStoragePersister } from '@tanstack/query-async-storage-persister';
 import { PersistQueryClientProvider } from '@tanstack/react-query-persist-client';
 import { del, get, set } from 'idb-keyval';
@@ -45,7 +45,7 @@ servidor().then(
     prepararGravacao(cache, s);
     raiz.render(
       <StrictMode>
-        <PersistQueryClientProvider client={cache} persistOptions={{ persister: guarda, maxAge: SEMANA, buster: `v2${s.demonstracao ? '-demo' : ''}` }} onSuccess={() => {
+        <PersistQueryClientProvider client={cache} persistOptions={{ persister: guarda, maxAge: SEMANA, dehydrateOptions: { shouldDehydrateQuery: (q) => defaultShouldDehydrateQuery(q) && q.queryKey[0] !== 'conversas' }, buster: `v2${s.demonstracao ? '-demo' : ''}` }} onSuccess={() => {
           // Primeiro envia o que ficou na fila, depois confere tudo: o que estava guardado pode ter ficado para trás.
           // Espera só a fila: a tela já abre com o que está guardado.
           return cache.resumePausedMutations().then(() => cache.invalidateQueries());

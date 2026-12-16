@@ -1,7 +1,8 @@
 // Entende o aviso que o banco manda no celular. Na dúvida, não inventa: devolve null e nada é sugerido.
 import { bancoPeloNome } from './bancos.ts';
 import { centavos } from './lancamento.ts';
-import type { Conta } from './tipos.ts';
+import { diasEntre } from './mes.ts';
+import type { Conta, Lancamento } from './tipos.ts';
 
 /** O que o aparelho guarda de cada aviso. `quando` é o horário em milissegundos. */
 export type Aviso = { id: string; app: string; nomeApp: string; titulo: string; texto: string; quando: number };
@@ -45,3 +46,31 @@ export function contaDoAviso(a: Pick<Aviso, 'nomeApp'>, e: Entendido, contas: Co
 }
 /** O que identifica "de onde veio", para lembrar a escolha da pessoa na próxima vez. */
 export const chaveDaOrigem = (a: Pick<Aviso, 'nomeApp'>, e: Entendido) => `${a.nomeApp}|${e.cartao ? 'cartao' : 'conta'}|${e.cartao ? e.final ?? '' : ''}`;
+
+/** O dia do aviso no fuso da pessoa. Sem fuso, vale o do aparelho; no servidor, o de Brasília. */
+export function diaDoAviso(quando: number, fuso?: string): string {
+  if (fuso) return new Intl.DateTimeFormat('en-CA', { timeZone: fuso }).format(new Date(quando));
+  const d = new Date(quando);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** Alguns apps de banco têm um nome diferente do banco no celular. */
+export const BANCO_DO_APP: Record<string, string> = { 'com.nu.production': 'Nubank', 'com.itau': 'Itaú', 'br.com.intermedium': 'Inter', 'com.santander.app': 'Santander', 'com.bradesco': 'Bradesco', 'br.com.bb.android': 'Banco do Brasil', 'br.com.gabba.Caixa': 'Caixa', 'com.c6bank.app': 'C6 Bank', 'com.mercadopago.wallet': 'Mercado Pago', 'com.picpay': 'PicPay', 'br.com.uol.ps.myaccount': 'PagBank' };
+
+export type Pronto = { aviso: Aviso; e: Entendido; dia: string; conta: Conta | null; categoria_id: string | null; descricao: string; parecido: boolean };
+
+/**
+ * O aviso pronto para virar lançamento: conta, categoria e descrição vêm do que a pessoa já lançou antes.
+ * `recentes`: os lançamentos dos últimos meses, para achar repetidos. Null quando o aviso não é compra nem Pix.
+ * O app e o servidor usam esta mesma regra, então o aviso entra igual nos dois.
+ */
+export function preparar(aviso: Aviso, contas: Conta[], recentes: Lancamento[], lembradas: Record<string, string> = {}, fuso?: string): Pronto | null {
+  const e = entender(aviso);
+  if (!e) return null;
+  const conta = contaDoAviso({ nomeApp: BANCO_DO_APP[aviso.app] ?? aviso.nomeApp }, e, contas, lembradas), dia = diaDoAviso(aviso.quando, fuso);
+  const igual = recentes.filter((l) => l.tipo === e.tipo && l.descricao.toLowerCase() === e.descricao.toLowerCase()).sort((a, b) => b.lancado_em.localeCompare(a.lancado_em))[0];
+  const parecido = recentes.some((l) => Math.abs(l.valor) === e.valor && l.tipo === e.tipo && Math.abs(diasEntre(l.lancado_em, dia)) <= 1 && (!conta || l.conta_id === conta.id));
+  return { aviso, e, dia, conta, categoria_id: igual?.categoria_id ?? null, descricao: igual?.descricao ?? e.descricao, parecido };
+}
+/** Pode entrar sem a pessoa conferir: a conta é certa e não há outro igual perto do mesmo dia. */
+export const semDuvida = (p: Pronto) => !!p.conta && !p.parecido;

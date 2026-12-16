@@ -13,12 +13,20 @@ type Pedido = { jsonrpc?: string; id?: string | number | null; method?: string; 
 export type RespostaMcp = { http: number; json: unknown };
 
 const VERSOES = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const LE = ['consultar_lancamentos', 'consultar_saldos', 'consultar_orcamentos_e_metas'], CRIA = ['criar_lancamentos', 'pagar_fatura', 'criar_orcamento', 'criar_meta'], MUDA = ['alterar_lancamentos', 'excluir_lancamentos'];
-const permitidas = (n: Nivel) => [...LE, ...(n === 'leitura' ? [] : CRIA), ...(n === 'tudo' ? MUDA : [])];
+const LE = ['consultar_lancamentos', 'consultar_saldos', 'consultar_orcamentos_e_metas', 'consultar_cadastros'], CRIA = ['criar_lancamentos', 'pagar_fatura'], MUDA = ['alterar_lancamentos', 'excluir_lancamentos', 'gerenciar_fatura'];
+/** O token de lançar também cria cadastros, mas não muda nem apaga: nele, só estas ações. */
+const SO_CRIAR: Record<string, string[]> = { gerenciar_categorias: ['criar'], gerenciar_contas: ['criar'], gerenciar_orcamentos: ['criar'], gerenciar_metas: ['criar', 'guardar'] };
+const permitidas = (n: Nivel) => [...LE, ...(n === 'leitura' ? [] : [...CRIA, ...Object.keys(SO_CRIAR)]), ...(n === 'tudo' ? MUDA : [])];
+const MAXIMO = 2000; // gravações por chamada, em partes de 100
 
 const CADASTROS = { name: 'ver_cadastros', description: 'Data de hoje, contas, cartões, categorias e regras. Chame primeiro, antes das outras.', inputSchema: { type: 'object', properties: {} }, annotations: { readOnlyHint: true } };
+/** No token de lançar, a lista de ações já vem só com as de criar. */
+const esquema = (n: Nivel, nome: string, p: { properties: Record<string, unknown> }) => {
+  const so = n === 'lancar' ? SO_CRIAR[nome] : undefined;
+  return so ? { ...p, properties: { ...p.properties, acao: { type: 'string', enum: so } } } : p;
+};
 export const ferramentasDe = (n: Nivel) => [CADASTROS, ...FERRAMENTAS.filter((f) => permitidas(n).includes(f.function.name)).map(({ function: f }) => ({
-  name: f.name, description: f.description.replace('#1, #2 de', 'devolvidas por'), inputSchema: f.parameters, annotations: { readOnlyHint: LE.includes(f.name), destructiveHint: MUDA.includes(f.name), openWorldHint: false },
+  name: f.name, description: f.description.replace('#1, #2 de', 'devolvidas por'), inputSchema: esquema(n, f.name, f.parameters), annotations: { readOnlyHint: LE.includes(f.name), destructiveHint: MUDA.includes(f.name) || (n === 'tudo' && f.name in SO_CRIAR), openWorldHint: false },
 }))];
 
 async function abrir(e: Entrada): Promise<Acesso> {
@@ -31,16 +39,19 @@ async function abrir(e: Entrada): Promise<Acesso> {
 
 async function usar(nome: string, x: Record<string, unknown>, e: Entrada): Promise<{ texto: string; erro: boolean }> {
   if (nome !== CADASTROS.name && !permitidas(e.nivel).includes(nome)) return { texto: `Este token não permite usar ${nome}.`, erro: true };
+  const so = e.nivel === 'lancar' ? SO_CRIAR[nome] : undefined;
+  if (so && !so.includes(String(x['acao']))) return { texto: `Este token só permite ${so.join(' e ')} em ${nome}. Para mudar ou apagar, use um token com acesso a tudo.`, erro: true };
   const a = await abrir(e);
-  if (nome === CADASTROS.name) return { erro: false, texto: instrucoes(a).split('\n').filter((l) => !/^(Você é|- Para alterar|- Destaque)/.test(l)).join('\n') + '\n- Antes de alterar ou excluir, consulte, mostre à pessoa o que vai mudar e espere ela concordar.' };
-  if (MUDA.includes(nome)) {
+  if (nome === CADASTROS.name) return { erro: false, texto: instrucoes(a).split('\n').filter((l) => !/^(Você é|- Para alterar|- Destaque|- O app mostra|- Quando precisar que a pessoa escolha)/.test(l)).join('\n') + '\n- Antes de alterar ou excluir, consulte, mostre à pessoa o que vai mudar e espere ela concordar.' };
+  if (Array.isArray(x['refs'])) {
     const ids = (Array.isArray(x['refs']) ? x['refs'] : []).map((r) => String(r).replace(/^#/, '')).filter((r) => /^[\w.-]{1,36}$/.test(r)).slice(0, 50);
     if (ids.length) for (const l of await e.s.porIds(a.todos.map((x) => x.id), ids)) a.refs.set(`#${l.id}`, l);
   }
   const r = await executar(nome, JSON.stringify(x), a, true);
   if (r.plano) {
-    if (r.plano.ops.length > 100) return { texto: 'Erro: são gravações demais de uma vez. Divida o pedido.', erro: true };
-    await e.s.gravar(r.plano.ops);
+    const { ops } = r.plano;
+    if (ops.length > MAXIMO) return { texto: 'Erro: são gravações demais de uma vez. Divida o pedido.', erro: true };
+    for (let i = 0; i < ops.length; i += 100) await e.s.gravar(ops.slice(i, i + 100));
   }
   return { texto: r.texto.replace(/ O app já mostrou os detalhes;.*$/, ''), erro: r.texto.startsWith('Erro: ') };
 }

@@ -6,13 +6,16 @@ const CATEGORIAS: [RegExp, string][] = [[/mercado|feira|padaria/, 'Mercado'], [/
 let n = 0;
 const chamar = (nome: string, dados: object): MensagemIa => ({ role: 'assistant', content: null, tool_calls: [{ id: `demo${++n}`, type: 'function', function: { name: nome, arguments: JSON.stringify(dados) } }] });
 const dizer = (content: string): MensagemIa => ({ role: 'assistant', content });
+const valorDe = (p: string) => Number((/(\d[\d.]*(?:,\d{1,2})?)/.exec(p)?.[1] ?? '').replace(/\./g, '').replace(',', '.'));
 
 export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
   const i = mensagens.findLastIndex((m) => m.role === 'user'), pedido = mensagens[i]?.content ?? '', p = plano(pedido), depois = mensagens.slice(i + 1), ultima = depois.findLast((m) => m.role === 'tool'), mes = hoje.slice(0, 7), de = `${mes}-01`, ate = `${mes}-31`.replace(/(02)-31$/, '$1-28').replace(/(04|06|09|11)-31$/, '$1-30');
-  const chamou = depois.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name), valor = Number((/(\d[\d.]*(?:,\d{1,2})?)/.exec(p)?.[1] ?? '').replace(/\./g, '').replace(',', '.'));
+  const chamou = depois.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name), valor = valorDe(p);
+  const cat = /categoria ([\p{L}]+)/u.exec(pedido), sub = /subcategoria ([\p{L}]+)/u.exec(pedido);
   if (ultima) {
     const t = ultima.content ?? '';
     if (t.startsWith('Erro:')) return dizer(`Não consegui. ${t.slice(6)}`);
+    if (t.startsWith('Feito:') && cat && sub && chamou.length === 1) return chamar('gerenciar_categorias', { acao: 'criar', nome: sub[1], dentro_de: cat[1] });
     if (t.startsWith('Feito:')) return dizer('Pronto. Se algo saiu errado, dá para desfazer logo acima.');
     if (t.includes('recusou')) return dizer('Tudo bem, não mudei nada.');
     if (chamou.at(-1) === 'abrir_relatorio') return dizer('Seu relatório está pronto, é só abrir.');
@@ -30,6 +33,11 @@ export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
   if (/exclu|apag/.test(p)) return chamar('consultar_lancamentos', { de, ate, texto: p.replace(/.*(exclu\w*|apag\w*)\s+(o |a |os |as )?/, '').trim() });
   if (/fatura|cartao|saldo|quanto tenho/.test(p)) return chamar('consultar_saldos', {});
   if (/quanto/.test(p)) { const c = CATEGORIAS.find(([r]) => r.test(p)); return chamar('consultar_lancamentos', { de, ate, tipo: 'despesa', ...(c ? { categorias: [c[1]] } : {}) }); }
+  if (/cri\w* (a )?categoria/.test(p) && cat) return chamar('gerenciar_categorias', { acao: 'criar', nome: cat[1] });
+  // Gasto com o carro sem dizer o quê: pergunta com botões, e a resposta curta lança com o valor do pedido anterior.
+  const escolhida = /^(combustivel|manutencao)$/.exec(p.trim()), anterior = valorDe(plano(mensagens.slice(0, i).findLast((m) => m.role === 'user')?.content ?? ''));
+  if (escolhida && anterior > 0) return chamar('criar_lancamentos', { itens: [{ tipo: 'despesa', descricao: 'Carro', valor: anterior, conta: 'Nubank', categoria: escolhida[1] === 'combustivel' ? 'Combustível' : 'Manutenção' }] });
+  if (valor > 0 && /carro|moto|oficina/.test(p) && !CATEGORIAS.some(([r]) => r.test(p))) return dizer(`A despesa de **${valor.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}** com o carro foi de combustível ou manutenção?\n[opções: Combustível | Manutenção | Outro]`);
   if (valor > 0) {
     const receita = /recebi|ganhei|salario/.test(p), c = CATEGORIAS.find(([r]) => r.test(p)), descricao = /(?:no|na|com|em|de|do|da) ([\p{L} ]+?)(?: no | na | hoje| ontem| em \d|$)/u.exec(pedido.replace(/[\d.,]+( reais)?/g, '').trim())?.[1] ?? (receita ? 'Recebimento' : 'Despesa'), vezes = /(\d+)\s*(x|vezes)/.exec(p);
     return chamar('criar_lancamentos', { itens: [{ tipo: receita ? 'receita' : 'despesa', descricao: descricao.charAt(0).toUpperCase() + descricao.slice(1), valor, conta: /cartao|credito/.test(p) ? 'Nubank (cartão)' : 'Nubank', ...(c && !receita ? { categoria: c[1] } : {}), ...(vezes ? { parcelas: Number(vezes[1]) } : {}) }] });

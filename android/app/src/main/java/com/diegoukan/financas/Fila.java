@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -14,12 +15,14 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 /**
- * Avisos esperando a pessoa abrir o app. Ficam só neste aparelho, na área privada do app,
- * que está fora do backup do Android. Nada daqui é enviado para lugar nenhum.
+ * Avisos esperando o servidor ou a pessoa. Ficam só neste aparelho, na área privada do app,
+ * que está fora do backup do Android. Com "lançar sozinho" ligado, cada aviso vai ao servidor da pessoa
+ * (e só a ele), que lança e não guarda o texto.
  */
 final class Fila {
 
     private static final String ARQUIVO = "avisos", LISTA = "lista", APPS = "apps", VISTOS = "vistos";
+    private static final String ENDPOINT = "endpoint", PROJETO = "projeto", TOKEN = "token", SOZINHO = "sozinho", LEMBRADAS = "lembradas", ULTIMO = "ultimo";
     private static final int MAXIMO = 300;
 
     private Fila() {}
@@ -83,7 +86,54 @@ final class Fila {
         gravar(c, resto, ler(c, VISTOS));
     }
 
-    /** Ao sair da conta, nada da pessoa fica para trás. */
+    /** O que ainda não foi ao servidor. Os que ele já respondeu ("conferir" ou "outro") esperam a pessoa, sem voltar lá. */
+    static synchronized List<JSONObject> paraEnviar(Context c) {
+        JSONArray atual = lista(c);
+        List<JSONObject> r = new ArrayList<>();
+        for (int i = 0; i < atual.length(); i++) {
+            JSONObject a = atual.optJSONObject(i);
+            if (a != null && !a.optBoolean("enviado")) r.add(a);
+        }
+        return r;
+    }
+
+    static synchronized void marcarEnviado(Context c, String id) {
+        JSONArray atual = lista(c);
+        for (int i = 0; i < atual.length(); i++) {
+            JSONObject a = atual.optJSONObject(i);
+            if (a != null && id.equals(a.optString("id"))) try {
+                a.put("enviado", true);
+            } catch (JSONException ignorada) {}
+        }
+        gravar(c, atual, ler(c, VISTOS));
+    }
+
+    /** O passe para falar com o servidor sozinho: um token que só pode lançar, criado pelo app. */
+    static synchronized void ligar(Context c, String endpoint, String projeto, String token) {
+        guarda(c).edit().putString(ENDPOINT, endpoint).putString(PROJETO, projeto).putString(TOKEN, token).commit();
+    }
+
+    /** O servidor recusou o token (cancelado em Ajustes, por exemplo). O app cria outro quando abrir. */
+    static synchronized void desligar(Context c) {
+        guarda(c).edit().remove(TOKEN).commit();
+    }
+
+    static String endpoint(Context c) { return guarda(c).getString(ENDPOINT, null); }
+    static String projeto(Context c) { return guarda(c).getString(PROJETO, null); }
+    static String token(Context c) { return guarda(c).getString(TOKEN, null); }
+    static boolean sozinho(Context c) { return guarda(c).getBoolean(SOZINHO, false); }
+    static String lembradas(Context c) { return guarda(c).getString(LEMBRADAS, "{}"); }
+    static long ultimo(Context c) { return guarda(c).getLong(ULTIMO, 0); }
+
+    static synchronized void ajustar(Context c, boolean sozinho, String lembradas) {
+        guarda(c).edit().putBoolean(SOZINHO, sozinho).putString(LEMBRADAS, lembradas).commit();
+    }
+
+    static void respondeu(Context c) {
+        guarda(c).edit().putLong(ULTIMO, System.currentTimeMillis()).apply();
+    }
+
+    /** Ao sair da conta, nada da pessoa fica para trás, nem o token. */
     static synchronized void limpar(Context c) {
         guarda(c).edit().clear().commit();
     }

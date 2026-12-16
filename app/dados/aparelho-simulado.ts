@@ -12,7 +12,8 @@ export function simulado(): Aparelho {
   ];
   const guardar = () => sessionStorage.setItem('demo-avisos', JSON.stringify(avisos));
   return {
-    estado: async () => ({ permitido, apps }), pedirPermissao: async () => { permitido = true; localStorage.removeItem('demo-avisos'); }, abrirDadosDoApp: async () => {},
+    estado: async () => ({ permitido, apps, ligado: false, final: null, ultimo: null, sozinho: localStorage.getItem('avisos-sozinho') === 'sim', bateria: true, avisar: true }), pedirPermissao: async () => { permitido = true; localStorage.removeItem('demo-avisos'); }, abrirDadosDoApp: async () => {},
+    pedirBateria: async () => {}, pedirAvisar: async () => ({ avisar: true }), ligar: async () => {}, ajustar: async () => {}, enviar: async () => ({ ok: true }),
     apps: async () => ({ apps: [{ id: 'com.nu.production', nome: 'Nu' }, { id: 'com.itau', nome: 'Itaú' }, { id: 'br.com.intermedium', nome: 'Inter' }, { id: 'com.android.chrome', nome: 'Chrome' }, { id: 'com.whatsapp', nome: 'WhatsApp' }, { id: 'com.picpay', nome: 'PicPay' }] }),
     escolher: async (x) => { apps = x.apps; }, pendentes: async () => ({ avisos }), remover: async ({ ids }) => { avisos = avisos.filter((a) => !ids.includes(a.id)); guardar(); },
     limpar: async () => { avisos = []; apps = []; guardar(); }, addListener: async () => ({ remove: async () => {} }),

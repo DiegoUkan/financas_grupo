@@ -74,9 +74,9 @@ test('assistente: fatura, saldos, orçamentos, metas e relatório', async () => 
   const om = JSON.parse((await usar('consultar_orcamentos_e_metas', {})).texto) as { orcamentos: { nome: string; espaco: string }[] };
   assert.deepEqual(om.orcamentos.map((o) => o.nome).sort(), a.orcamentos.filter((o) => o.espaco_id === 'casa' || o.espacos.includes('casa')).map((o) => o.nome).sort());
   assert.ok(om.orcamentos.some((o) => /^conjunto de/.test(o.espaco)));
-  const novo = (await usar('criar_orcamento', { categorias: ['Lazer'], valor: 300 })).plano!.ops[0]!;
+  const novo = (await usar('gerenciar_orcamentos', { acao: 'criar', categorias: ['Lazer'], valor: 300 })).plano!.ops[0]!;
   assert.ok(novo.acao === 'criar' && novo.tabela === 'orcamentos' && novo.linha.espaco_id === 'casa');
-  assert.match((await usar('criar_orcamento', { categorias: ['Lazer'], valor: 300, espaco: 'Pessoal' })).texto, /só pode ver/);
+  assert.match((await usar('gerenciar_orcamentos', { acao: 'criar', categorias: ['Lazer'], valor: 300, espaco: 'Pessoal' })).texto, /só pode ver/);
   assert.match((await usar('abrir_relatorio', { de: '2026-01-01', ate: '2026-12-31', agrupar: 'mes' })).link!.para, /^\/relatorios\?.*agrupar=mes/);
   const i = instrucoes(a);
   assert.ok(i.includes('Nubank (cartão, Casa)') && i.includes('Mercado') && !a.contas.some((c) => c.id.length > 8 && i.includes(c.id)));

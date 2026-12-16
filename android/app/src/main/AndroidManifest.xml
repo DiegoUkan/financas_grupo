@@ -2,12 +2,22 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Para mandar ao servidor, assim que a internet voltar, os avisos que chegaram sem conexão. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Para mostrar o que foi lançado sozinho. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Para pedir que o Android não ponha o app para dormir e segure os avisos do banco. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <!-- Para listar os apps instalados quando a pessoa escolhe de quais bancos ler os avisos. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Para saber se o celular reconhece voz antes de mostrar o microfone no assistente. -->
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
     </queries>
 

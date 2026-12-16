@@ -1,11 +1,12 @@
 // Moldura de cada tela. No celular, topo azul com o mês; no computador, barra branca com tudo à mão.
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
-import { del } from 'idb-keyval';
+import { del, delMany, keys } from 'idb-keyval';
 import { use, useEffect, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { hoje, nomeDoMes, somarMeses } from '../../dominio/mes.ts';
 import { aparelho } from '../dados/aparelho.ts';
+import { TOKEN_DO_CELULAR } from '../dados/avisos.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { GUARDADO } from '../dados/servidor.ts';
 import { Icone, Marca } from '../ui/Icone.tsx';
@@ -38,14 +39,22 @@ export const Avatar = ({ nome, className = 'size-9' }: { nome: string; className
 
 /** Sai da conta e apaga deste aparelho tudo o que estava guardado. */
 export function useSair() {
-  const s = useServidor(), cache = useQueryClient();
+  const s = useServidor(), cache = useQueryClient(), { familia } = useSessao();
   return async () => {
     const espera = cache.getMutationCache().getAll().filter((m) => m.state.isPaused).length;
     if (espera || !onlineManager.isOnline()) { toast.error(espera ? 'Há lançamentos esperando a internet para serem enviados. Conecte antes de sair.' : 'Para sair, conecte à internet.'); return; }
+    // O token que este celular usava para lançar sozinho deixa de valer junto com a conta.
+    try {
+      const e = await aparelho?.estado();
+      const t = e?.ligado && e.final ? (await s.tokens.listar(familia)).find((x) => x.nome === TOKEN_DO_CELULAR && x.final === e.final) : null;
+      if (t) await s.tokens.cancelar(familia, t.id);
+    } catch { /* sem o token o resto continua: ele é apagado do celular logo abaixo */ }
     try { await s.sair(); } catch (e) { toast.error((e as Error).message); return; }
     cache.clear(); localStorage.removeItem('pessoa'); localStorage.removeItem('espaco');
     for (const k of ['avisos-contas', 'avisos-sozinho', 'ultima-conta']) localStorage.removeItem(k);
-    await Promise.all([del(GUARDADO), aparelho?.limpar()]).catch(() => {});
+    // As conversas com o assistente ficam fora do cache, uma chave por pessoa.
+    const conversas = (await keys().catch(() => [])).filter((k) => typeof k === 'string' && k.startsWith('conversa'));
+    await Promise.all([del(GUARDADO), delMany(conversas), aparelho?.limpar()]).catch(() => {});
     location.assign('/');
   };
 }

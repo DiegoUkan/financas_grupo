@@ -21,7 +21,7 @@ export function arrumarUrl(texto) {
   return u.toString().replace(/\/+$/, '').replace(/\/(chat\/completions|completions|models)$/, '');
 }
 
-export function criarTratador({ db, users, teams, Query, buscar = fetch, resolver = (h) => lookup(h, { all: true }), redeLocal = false, atenderMcp = null, agora = () => new Date() }) {
+export function criarTratador({ db, users, teams, Query, buscar = fetch, resolver = (h) => lookup(h, { all: true }), redeLocal = false, atenderMcp = null, atenderAviso = null, agora = () => new Date() }) {
   async function papeis(espacoId, pessoaId) {
     if (!espacoId || !pessoaId) throw new Recusa(401, 'Entre na sua conta de novo.');
     const { memberships } = await teams.listMemberships({ teamId: String(espacoId), queries: [Query.equal('userId', pessoaId), Query.limit(1)] }).catch(() => ({ memberships: [] }));
@@ -114,11 +114,14 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
     },
     /** Quem chama é outra IA, só com o token. O acesso vale enquanto a pessoa fizer parte do espaço. */
     async '/mcp'({ token, pedido }) {
-      const t = /^fin_[\w-]{43}$/.test(String(token)) ? (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('token_hash', resumo(token)), Query.limit(1)] })).rows[0] : null;
-      if (!t || !atenderMcp) throw new Recusa(401, 'Token inválido ou cancelado. Crie outro no app, em Ajustes.');
-      await papeis(t.espaco_id, t.pessoa_id);
-      if (!t.usado_em || agora() - new Date(t.usado_em) > 600_000) await db.updateRow({ databaseId: BANCO, tableId: 'ia_tokens', rowId: t.$id, data: { usado_em: agora().toISOString() } });
-      return atenderMcp(pedido, { espacoId: t.espaco_id, pessoaId: t.pessoa_id, nivel: t.nivel, hoje: new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora()) });
+      const t = await doToken(token, atenderMcp);
+      return atenderMcp(pedido, { espacoId: t.espaco_id, pessoaId: t.pessoa_id, nivel: t.nivel, hoje: hojeAqui() });
+    },
+    /** O celular manda o aviso do banco assim que chega, com o app fechado. Usa um token só de lançar, criado pelo próprio app. */
+    async '/aviso'({ token, aviso, lembradas }) {
+      const t = await doToken(token, atenderAviso);
+      if (t.nivel === 'leitura') throw new Recusa(403, 'Este token não permite lançar.');
+      return atenderAviso({ aviso, lembradas }, { pessoaId: t.pessoa_id, hoje: hojeAqui() });
     },
 
     /** `familia`: quem convida tem de poder mexer nela. `separado`: a pessoa não entra em nada, começa do zero. */
@@ -173,6 +176,15 @@ export function criarTratador({ db, users, teams, Query, buscar = fetch, resolve
   const ehFamilia = (time) => time?.prefs?.tipo === 'familia';
   const tokensDe = async (espacoId, pessoaId) => (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('pessoa_id', pessoaId), Query.equal('espaco_id', espacoId), Query.limit(50)] })).rows;
   const resumo = (codigo) => createHash('sha256').update(String(codigo)).digest('hex');
+  const hojeAqui = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora());
+  /** O token vale enquanto a pessoa fizer parte do espaço onde ele foi criado. */
+  async function doToken(token, atende) {
+    const t = /^fin_[\w-]{43}$/.test(String(token)) ? (await db.listRows({ databaseId: BANCO, tableId: 'ia_tokens', queries: [Query.equal('token_hash', resumo(token)), Query.limit(1)] })).rows[0] : null;
+    if (!t || !atende) throw new Recusa(401, 'Token inválido ou cancelado. Crie outro no app, em Ajustes.');
+    await papeis(t.espaco_id, t.pessoa_id);
+    if (!t.usado_em || agora() - new Date(t.usado_em) > 600_000) await db.updateRow({ databaseId: BANCO, tableId: 'ia_tokens', rowId: t.$id, data: { usado_em: agora().toISOString() } });
+    return t;
+  }
   async function convite(codigo) {
     const c = (await db.listRows({ databaseId: BANCO, tableId: 'convites', queries: [Query.equal('codigo_hash', resumo(codigo ?? '')), Query.limit(1)] })).rows[0];
     if (!c) throw new Recusa(404, 'Este convite não existe. Confira se o link está completo.');

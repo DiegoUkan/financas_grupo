@@ -1,5 +1,6 @@
 package com.diegoukan.financas;
 
+import android.content.Intent;
 import android.os.Bundle;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
@@ -8,10 +9,14 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
 
+    /** Rota que a tela abre quando a pessoa toca no aviso de "lançado" ou "para conferir". */
+    static final String ROTA = "rota";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(NotificacoesPlugin.class);
         registerPlugin(SistemaPlugin.class);
+        registerPlugin(VozPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
 
@@ -25,5 +30,20 @@ public class MainActivity extends BridgeActivity {
                 else moveTaskToBack(true);
             }
         });
+
+        irPara(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        irPara(intent);
+    }
+
+    private void irPara(Intent intent) {
+        String rota = intent == null ? null : intent.getStringExtra(ROTA);
+        if (rota == null) return;
+        intent.removeExtra(ROTA);
+        NotificacoesPlugin.abrir(rota);
     }
 }
