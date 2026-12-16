@@ -5,8 +5,10 @@
 
 	# Os arquivos de /assets mudam de nome a cada versão, então podem ser guardados para sempre.
 	header /assets/* Cache-Control "public, max-age=31536000, immutable"
+	# no-transform: a Cloudflare não pode mexer no conteúdo. O Web Analytics dela injeta um script no fim das páginas,
+	# e o app do Android confere cada arquivo da atualização pelo SHA-256: um byte a mais e a atualização falha.
 	@sempreNovo not path /assets/*
-	header @sempreNovo Cache-Control "no-cache"
+	header @sempreNovo Cache-Control "no-cache, no-transform"
 
 	header {
 		Strict-Transport-Security "max-age=31536000"

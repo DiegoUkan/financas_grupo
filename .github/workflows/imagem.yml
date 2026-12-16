@@ -69,6 +69,10 @@ jobs:
           # O app do Android acha a versão nova por aqui.
           curl -sSf http://localhost:8095/versao.json -o versao.json
           grep -q '"nativo":"[0-9a-f]\{12\}"' versao.json
+          # O app confere cada arquivo pelo SHA-256: a página tem de chegar igual à do versao.json, e a Cloudflare não pode mexer nela.
+          curl -sSf -D pagina.txt http://localhost:8095/index.html -o pagina.html
+          grep -qi '^cache-control:.*no-transform' pagina.txt
+          grep -q "\"index.html\",[0-9]*,\"$(sha256sum pagina.html | cut -c1-64)\"" versao.json
           if [ -n "$CHAVE_ANDROID" ]; then
             curl -sSf http://localhost:8095/Financas.apk -o /dev/null
             # A tela do site tem de rodar no APK que vai junto: a mesma parte Android dos dois lados.
