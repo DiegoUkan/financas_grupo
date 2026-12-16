@@ -36,3 +36,17 @@ export function resumoDaFatura(c: Conta, mes: string, lancamentos: Lancamento[],
   const situacao = !compras && pago <= 0 ? 'vazia' : falta <= 0 ? 'paga' : hojeIso > datas.vence_em ? 'atrasada' : hojeIso >= datas.fecha_em ? 'fechada' : 'aberta';
   return { ...datas, total, pago, falta, situacao };
 }
+
+/** A fatura do mês já não pede nada: foi paga, ou fechou sem compras. */
+export const faturaEncerrada = (f: ResumoFatura, hojeIso: string) => f.situacao === 'paga' || (f.situacao === 'vazia' && hojeIso >= f.fecha_em);
+
+/**
+ * A fatura que interessa agora. No mês de hoje, depois que a do mês foi paga (ou fechou vazia), passa a valer a do mês
+ * seguinte: quem paga no começo do mês não fica olhando uma fatura que já acabou. `anterior` é a que ficou para trás.
+ * Em outro mês, ou sem as compras do mês seguinte, é sempre a do mês.
+ */
+export function faturaDaVez(c: Conta, mes: string, doMes: Lancamento[], doSeguinte: Lancamento[] | undefined, hojeIso: string, confirmadas: Fatura[] = []): ResumoFatura & { anterior?: ResumoFatura } {
+  const atual = resumoDaFatura(c, mes, doMes, hojeIso, confirmadas);
+  if (mes !== hojeIso.slice(0, 7) || !doSeguinte || !faturaEncerrada(atual, hojeIso)) return atual;
+  return { ...resumoDaFatura(c, somarMeses(mes, 1), doSeguinte, hojeIso, confirmadas), anterior: atual };
+}

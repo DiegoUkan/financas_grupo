@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
 import androidx.core.app.NotificationManagerCompat;
+import android.app.Activity;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
@@ -26,13 +27,17 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.TreeMap;
+import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Ponte entre a tela do app e o serviço que lê as notificações. */
 @CapacitorPlugin(name = "Notificacoes", permissions = { @Permission(alias = "avisar", strings = { Manifest.permission.POST_NOTIFICATIONS }) })
 public class NotificacoesPlugin extends Plugin {
 
     private static WeakReference<NotificacoesPlugin> atual = new WeakReference<>(null);
+    /** A tela está na frente: a resposta do assistente aparece nela, não na barra de notificações. */
+    private static volatile boolean naFrente;
     private boolean jaPediuAvisar;
 
     @Override
@@ -44,6 +49,30 @@ public class NotificacoesPlugin extends Plugin {
     static void avisar() {
         NotificacoesPlugin p = atual.get();
         if (p != null) p.notifyListeners("novo", new JSObject());
+    }
+
+    @Override
+    protected void handleOnResume() {
+        super.handleOnResume();
+        naFrente = true;
+    }
+
+    @Override
+    protected void handleOnPause() {
+        super.handleOnPause();
+        naFrente = false;
+    }
+
+    /**
+     * Respondeu ao assistente pela notificação. Com a tela viva, mesmo por trás, a conversa segue na hora (o Capacitor não
+     * para o JavaScript em segundo plano). Falso: o app está fechado e a resposta precisa esperar.
+     */
+    static boolean responder(JSObject r) {
+        NotificacoesPlugin p = atual.get();
+        Activity a = p == null ? null : p.getActivity();
+        if (a == null || a.isDestroyed() || p.getBridge() == null || p.getBridge().getWebView() == null) return false;
+        p.notifyListeners("responder", r, true);
+        return true;
     }
 
     /** Tocou no aviso de "lançado": a tela vai para a rota, mesmo que ainda esteja abrindo. */
@@ -105,7 +134,10 @@ public class NotificacoesPlugin extends Plugin {
         call.resolve();
     }
 
-    /** Pede para mostrar o aviso de "lançado". Se o Android já não pergunta mais, abre a tela das notificações do app. */
+    /**
+     * Pede para mostrar o aviso de "lançado" e as respostas do assistente. Se o Android já não pergunta mais, abre a tela
+     * das notificações do app, a não ser com `semAjustes` (o pedido veio de outro gesto, não de "permitir notificações").
+     */
     @PluginMethod
     public void pedirAvisar(PluginCall call) {
         if (NotificationManagerCompat.from(getContext()).areNotificationsEnabled()) {
@@ -117,13 +149,47 @@ public class NotificacoesPlugin extends Plugin {
             requestPermissionForAlias("avisar", call, "respondeuAvisar");
             return;
         }
-        getActivity().startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName()));
+        if (!Boolean.TRUE.equals(call.getBoolean("semAjustes", false))) {
+            getActivity().startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getContext().getPackageName()));
+        }
         call.resolve(new JSObject().put("avisar", false));
     }
 
     @PermissionCallback
     private void respondeuAvisar(PluginCall call) {
         call.resolve(new JSObject().put("avisar", NotificationManagerCompat.from(getContext()).areNotificationsEnabled()));
+    }
+
+    /** Resposta do assistente na barra, só com a tela por trás. `mostrado` falso: a tela está na frente e mostra ela mesma. */
+    @PluginMethod
+    public void mostrarIa(PluginCall call) {
+        String sessao = call.getString("sessao"), rota = call.getString("rota", "/assistente");
+        if (sessao == null || rota == null || !rota.startsWith("/")) {
+            call.reject("Aviso do assistente inválido.");
+            return;
+        }
+        if (naFrente) {
+            call.resolve(new JSObject().put("mostrado", false));
+            return;
+        }
+        JSArray opcoes = call.getArray("opcoes", new JSArray());
+        JSONObject confirmar = call.getObject("confirmar", null);
+        boolean mostrado = Assistente.mostrar(getContext(), sessao, call.getString("titulo", "Assistente"), call.getString("texto", ""), rota, opcoes == null ? new JSONArray() : opcoes, confirmar);
+        call.resolve(new JSObject().put("mostrado", mostrado));
+    }
+
+    /** A conversa foi aberta na tela: a notificação dela sai da barra. */
+    @PluginMethod
+    public void limparIa(PluginCall call) {
+        String sessao = call.getString("sessao");
+        if (sessao != null) Assistente.limpar(getContext(), sessao);
+        call.resolve();
+    }
+
+    /** Respostas dadas pela notificação com o app fechado. Saem da lista ao ler. */
+    @PluginMethod
+    public void respostasGuardadas(PluginCall call) {
+        call.resolve(new JSObject().put("respostas", Assistente.guardadas(getContext())));
     }
 
     @PluginMethod

@@ -169,6 +169,8 @@ export const TABELAS: Tabela[] = [
       { chave: 'parcelas', tipo: 'inteiro', min: 1, max: 999 },
       { chave: 'observacoes', tipo: 'texto' },
       { chave: 'etiquetas', tipo: 'varchar', tamanho: 40, lista: true },
+      { chave: 'iof', tipo: 'centavos', nota: 'Parte do valor que é IOF, positiva: o valor já inclui' },
+      { chave: 'juros', tipo: 'centavos', nota: 'Parte do valor que é juros, positiva: o valor já inclui' },
       { chave: 'origem', tipo: 'opcao', opcoes: ORIGENS, padrao: 'manual' },
       { chave: 'origem_chave', tipo: 'varchar', tamanho: 64, nota: 'Impressão digital que impede importar ou notificar duas vezes' },
       id('importacao_id'),

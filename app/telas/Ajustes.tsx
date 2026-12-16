@@ -8,6 +8,8 @@ import { atualizar, atualizador, procurar, SITE, useAtualizacao } from '../dados
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { compartilhar, podeCompartilhar } from '../dados/sistema.ts';
 import { useConfigIa } from '../dados/conversa.ts';
+import { aparelho, nativo } from '../dados/aparelho.ts';
+import { avisosLigados, desligarAvisos, licencaDoNavegador, pedirLicenca, temNotificacao } from '../dados/avisos-ia.tsx';
 import { CORES_PESSOA, type ConfigIa, type Membro, type NivelToken, type TokenIa } from '../dados/servidor.ts';
 import type { Espaco, Nivel } from '../../dominio/tipos.ts';
 import { quando } from '../../dominio/versao.ts';
@@ -240,6 +242,25 @@ function FormIa({ c }: { c: ConfigIa }) {
   );
 }
 
+/** Notificação do sistema com a resposta do assistente, quando a pessoa está fora do app. Vale só para este aparelho. */
+function AvisosDaIa() {
+  const [ligado, setLigado] = useState(() => avisosLigados() && licencaDoNavegador() === 'sim'), [bloqueado, setBloqueado] = useState(false);
+  // No Android, a licença só se sabe perguntando ao celular.
+  useEffect(() => { if (nativo && aparelho) void aparelho.estado().then((e) => { if (!e.avisar) setLigado(false); }, () => {}); }, []);
+  const mudar = async (v: boolean) => {
+    setBloqueado(false);
+    if (!v) { desligarAvisos(); setLigado(false); return; }
+    setLigado(true);
+    if (!(await pedirLicenca(true))) { setLigado(false); setBloqueado(true); }
+  };
+  return (
+    <div className="mt-5 flex flex-col gap-2 border-t border-linha pt-4">
+      <Chave rotulo="Notificar as respostas" dica="Fora do app, a resposta chega como notificação, com os botões para responder ali mesmo. Vale para este aparelho." ligado={ligado} mudar={(v) => void mudar(v)} />
+      {bloqueado && <p role="alert" className="flex gap-2 text-sm text-pretty text-fraco"><Icone nome="info" className="mt-0.5 size-4.5 shrink-0" /><span>{nativo ? 'O Android não deixou. Libere as notificações do app nos ajustes do celular e ligue de novo.' : 'O navegador bloqueou as notificações deste site. Libere no cadeado ao lado do endereço e ligue de novo.'}</span></p>}
+    </div>
+  );
+}
+
 function Assistente() {
   const q = useConfigIa(), { hash } = useLocation(), c = q.data;
   useEffect(() => { if (hash === '#ia' && !q.isPending) document.getElementById('ia')?.scrollIntoView({ block: 'start' }); }, [hash, q.isPending]);
@@ -247,6 +268,7 @@ function Assistente() {
     <div id="ia" className="scroll-mt-20">
       <Cartao titulo="Assistente de IA" acoes={c && <span className="pr-2"><Etiqueta tom={c.modelo ? 'verde' : 'neutro'}>{c.modelo ? 'Ligado' : 'Desligado'}</Etiqueta></span>}>
         {q.isPending ? <Ossos linhas={4} /> : q.error && !c ? <Erro erro={q.error} tentar={() => q.refetch()} /> : c!.podeMudar ? <FormIa key={`${c!.url}${c!.modelo}`} c={c!} /> : <p className="text-pretty text-fraco">{c!.modelo ? `Usando o modelo ${c!.modelo}. ` : ''}Só quem criou a família pode mudar a IA.</p>}
+        {c?.modelo && temNotificacao && <AvisosDaIa />}
       </Cartao>
     </div>
   );

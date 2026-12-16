@@ -11,6 +11,7 @@ import { nomeDaConta, useAlternarPago, useCategorias, useContas, useDoMes, usePe
 import { useSessao } from '../dados/contexto.tsx';
 import { Icone, type NomeIcone } from '../ui/Icone.tsx';
 import { Botao, cx, Erro, Menu, MenuMais, Ossos, Selo, Valor, Vazio, type ItemMenu } from '../ui/pecas.tsx';
+import { Efetivar } from './Efetivar.tsx';
 import { useMenus } from './menus.tsx';
 
 export const aparencia = (l: Lancamento, cats: ReturnType<typeof useCategorias>) =>
@@ -37,7 +38,7 @@ export function Linha({ l, cats, conta, neutra, mostrarDia }: { l: Lancamento; c
         <span className={cx('text-right', pendente && 'max-md:mb-9')}>{neutra && <span className="sr-only">Transferência de </span>}<Valor v={neutra ? Math.abs(l.valor) : l.valor} tinta={neutra ? 'neutra' : 'auto'} className="font-medium" /></span>
       </button>
       <span className="flex justify-end max-md:absolute max-md:right-2 max-md:bottom-2 md:w-22">
-        {pendente && trocavel && <button type="button" aria-label={`Efetivar ${l.descricao}`} onClick={() => alternar(l)} className="relative min-h-8 rounded-full bg-azul-leve px-4 text-[13px] font-semibold text-azul-forte transition-[filter] after:absolute after:-inset-1.5 hover:brightness-95 md:px-3.5">Efetivar</button>}
+        {pendente && trocavel && <Efetivar l={l} rotulo={`Efetivar ${l.descricao}`} className="relative min-h-8 rounded-full bg-azul-leve px-4 text-[13px] font-semibold text-azul-forte transition-[filter] after:absolute after:-inset-1.5 hover:brightness-95 aria-expanded:brightness-95 md:px-3.5">Efetivar</Efetivar>}
         {cartao && <Icone nome="credit_card" className="mr-2 size-5 text-fraco/60 max-md:hidden" />}
       </span>
       <MenuMais className="max-md:hidden" rotulo={`Opções de ${l.descricao}`} itens={[{ nome: 'Editar', icone: 'edit', acao: editar }, (l.tipo === 'despesa' || l.tipo === 'receita') && { nome: 'Duplicar', icone: 'content_copy', acao: () => abrir({ janela: 'lancamento', lancamento: l, copia: true }) }, trocavel && !pendente && { nome: 'Voltar para pendente', icone: 'undo', acao: () => { void alternar(l); } }]} />

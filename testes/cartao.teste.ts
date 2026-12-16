@@ -3,10 +3,10 @@ import { existsSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { novoId } from '../app/dados/servidor.ts';
 import { BANCOS, BANDEIRAS, bancoPeloNome, logoDaConta } from '../dominio/bancos.ts';
-import { datasDaFatura, faturaDaCompra, resumoDaFatura } from '../dominio/cartao.ts';
+import { datasDaFatura, faturaDaCompra, faturaDaVez, resumoDaFatura } from '../dominio/cartao.ts';
 import { montarParcelamento, montarReajuste, mudarDeFatura, mudarRegra } from '../dominio/fatura.ts';
 import { diaUtil, feriado } from '../dominio/feriados.ts';
-import { montarLancamento, montarPagamentoFatura, montarParcelas, type Contexto, type Rascunho } from '../dominio/lancamento.ts';
+import { montarLancamento, montarPagamentoFatura, montarParcelas, partesDoValor, type Contexto, type Rascunho } from '../dominio/lancamento.ts';
 import { totalDo } from '../dominio/resumo.ts';
 import { detalhesDaConta, limiteUsado, saldoDaConta, somar } from '../dominio/saldo.ts';
 import { editarProximos } from '../dominio/series.ts';
@@ -41,6 +41,27 @@ test('estorno: entra positivo, abate a fatura e o total gasto, e continua estorn
   assert.equal(totalDo([c, e], 'despesa'), 700);
   const outro = { ...compra({ valor: 200, estorno: true }), serie_id: 's' };
   assert.equal(editarProximos(e, [outro], undefined, k(), ctx).linhas[0]!.valor, 300);
+});
+
+test('IOF e juros: o valor guarda o total, cada um fica à parte e editar sem eles não perde nada', () => {
+  const c = compra({ valor: 10000, iof: 350, juros: 120 });
+  assert.deepEqual([c.valor, c.iof, c.juros], [-10470, 350, 120]);
+  assert.deepEqual(partesDoValor(c), { valor: 10000, iof: 350, juros: 120 });
+  // Quem muda outra coisa (a IA, por exemplo) manda o total como valor: os acréscimos ficam como estavam.
+  const outra = montarLancamento({ tipo: 'despesa', descricao: 'Outra', valor: 10470, categoria_id: null, lancado_em: c.lancado_em, vence_em: '', efetivado_em: null }, k(), ctx, c);
+  assert.deepEqual([outra.valor, outra.iof, outra.juros, outra.descricao], [-10470, 350, 120, 'Outra']);
+  // Tirar: grava 0, e o total volta a ser só o valor.
+  const sem = montarLancamento({ ...partesDoValor(c), iof: 0, juros: 0, tipo: 'despesa', descricao: 'Compra', categoria_id: null, lancado_em: c.lancado_em, vence_em: '', efetivado_em: null }, k(), ctx, c);
+  assert.deepEqual([sem.valor, sem.iof, sem.juros], [-10000, 0, 0]);
+  // Lançamento comum não ganha os campos: o banco sem as colunas continua aceitando.
+  assert.ok(!('iof' in compra()) && !('juros' in compra()));
+  assert.deepEqual(partesDoValor(compra()), { valor: 1000 });
+  // Parcelado: cada parcela leva a parte dela, e "esta e as próximas" leva junto.
+  const r = { tipo: 'despesa' as const, descricao: 'Tênis', valor: 300, categoria_id: null, lancado_em: '2026-12-05', vence_em: '', efetivado_em: null };
+  const ps = montarParcelas(r, [100, 100, 100], 1, k(), ctx, 's', { iof: [4, 3, 3], juros: [10, 10, 10] });
+  assert.deepEqual(ps.map((l) => [l.valor, l.iof, l.juros]), [[-114, 4, 10], [-113, 3, 10], [-113, 3, 10]]);
+  const mudada = { ...ps[0]!, valor: -125, iof: 15 };
+  assert.deepEqual(editarProximos(mudada, [ps[1]!], undefined, k(), ctx).linhas.map((l) => [l.valor, l.iof, l.juros]), [[-125, 15, 10]]);
 });
 
 test('fatura escolhida à mão vale mais que a data da compra, também nas parcelas', () => {
@@ -122,4 +143,20 @@ test('conciliação: casa pelo valor e pelo dia mais perto, uma vez cada', () =>
   const r = conciliar([b('2026-12-07', 500), b('2026-12-06', 500), b('2026-12-09', 900), b('2026-12-03', 71)], ls);
   assert.deepEqual([r.batem.get(ls[0]!.id)?.dia, r.batem.get(ls[1]!.id)?.dia], ['2026-12-06', '2026-12-07']);
   assert.deepEqual([r.soNoApp.map((l) => l.valor), r.soNoBanco.map((l) => l.valor)], [[-900, -70], [-900, -71]]);
+});
+
+test('fatura da vez: paga a do mês de hoje, a seguinte entra no lugar; em outro mês, vale sempre a do mês', () => {
+  const c = k({ dia_vencimento: 10, vencimento_util: false }), dez = compra({ lancado_em: '2026-11-20' }, c), jan = compra({ lancado_em: '2026-12-08', valor: 2500 }, c);
+  const paga = montarPagamentoFatura({ valor: 1000, dia: '2026-12-05', fatura: datasDaFatura(c, '2026-12') }, c, conta(), ctx)[1];
+  const vez = (doMes: Lancamento[], hoje = '2026-12-16', mes = '2026-12') => faturaDaVez(c, mes, doMes, [jan], hoje);
+  // Sem pagar, continua a de dezembro, mesmo depois de vencer.
+  assert.deepEqual([vez([dez]).mes, vez([dez]).situacao, vez([dez]).anterior], ['2026-12', 'atrasada', undefined]);
+  // Paga: aparece a de janeiro, e a de dezembro fica lembrada.
+  const j = vez([dez, paga]);
+  assert.deepEqual([j.mes, j.total, j.situacao, j.anterior?.mes, j.anterior?.situacao], ['2027-01', 2500, 'aberta', '2026-12', 'paga']);
+  // Fechou sem compras: também passa para a seguinte. Aberta e vazia, ainda é a do mês.
+  assert.equal(vez([], '2026-12-04').mes, '2027-01');
+  assert.equal(faturaDaVez(c, '2027-01', [], [], '2026-12-16').mes, '2027-01', 'mês que ainda vem: a dele');
+  assert.equal(vez([dez, paga], '2027-01-05', '2026-12').mes, '2026-12', 'mês que passou: a dele');
+  assert.equal(faturaDaVez(c, '2026-12', [dez, paga], undefined, '2026-12-16').mes, '2026-12', 'sem as compras do mês seguinte, fica a do mês');
 });

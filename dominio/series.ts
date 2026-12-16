@@ -1,5 +1,5 @@
 // Contas fixas: a série guarda o modelo e cada mês vira lançamentos de verdade, que podem ser pagos e editados.
-import { datasDaCompra, montarLancamento, montarTransferencia, novoLancamento, type Contexto } from './lancamento.ts';
+import { datasDaCompra, montarLancamento, montarTransferencia, novoLancamento, partesDoValor, type Contexto } from './lancamento.ts';
 import { diaNoMes, fimDoMes, somarDias, somarMeses } from './mes.ts';
 import type { Conta, Frequencia, Lancamento, Serie } from './tipos.ts';
 
@@ -47,7 +47,7 @@ export function editarProximos(novo: Lancamento, proximos: Lancamento[], s: Seri
   const linhas = proximos.map((l) => {
     const data = porMes && !cartao ? diaNoMes(l.vence_em.slice(0, 7), dia) : l.vence_em;
     const { valor, tipo } = novo, lancado_em = s?.tipo === 'fixa' && !cartao ? data : l.lancado_em;
-    const r = { tipo: tipo as 'despesa' | 'receita', descricao: novo.descricao, valor: Math.abs(valor), categoria_id: novo.categoria_id, observacoes: l.observacoes, etiquetas: l.etiquetas, lancado_em, vence_em: data, efetivado_em: null, estorno: tipo === 'despesa' && valor > 0 };
+    const r = { tipo: tipo as 'despesa' | 'receita', descricao: novo.descricao, ...partesDoValor(novo), categoria_id: novo.categoria_id, observacoes: l.observacoes, etiquetas: l.etiquetas, lancado_em, vence_em: data, efetivado_em: null, estorno: tipo === 'despesa' && valor > 0 };
     return montarLancamento(r, conta, ctx, l);
   });
   const serie = s ? { ...s, descricao: novo.descricao, valor: novo.valor, categoria_id: novo.categoria_id, conta_id: conta.id, compartilhado: novo.compartilhado, dono_id: novo.dono_id, ...(s.tipo === 'fixa' && !cartao ? { inicia_em: novo.vence_em } : {}) } : null;

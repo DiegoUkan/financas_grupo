@@ -17,5 +17,7 @@ export function simulado(): Aparelho {
     apps: async () => ({ apps: [{ id: 'com.nu.production', nome: 'Nu' }, { id: 'com.itau', nome: 'Itaú' }, { id: 'br.com.intermedium', nome: 'Inter' }, { id: 'com.android.chrome', nome: 'Chrome' }, { id: 'com.whatsapp', nome: 'WhatsApp' }, { id: 'com.picpay', nome: 'PicPay' }] }),
     escolher: async (x) => { apps = x.apps; }, pendentes: async () => ({ avisos }), remover: async ({ ids }) => { avisos = avisos.filter((a) => !ids.includes(a.id)); guardar(); },
     limpar: async () => { avisos = []; apps = []; guardar(); }, addListener: async () => ({ remove: async () => {} }),
+    // As respostas do assistente na demonstração usam as notificações do navegador, como no site.
+    mostrarIa: async () => ({ mostrado: false }), limparIa: async () => {}, respostasGuardadas: async () => ({ respostas: [] }),
   };
 }

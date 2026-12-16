@@ -1,6 +1,6 @@
 import { use, useMemo, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { datasDaFatura, resumoDaFatura, type ResumoFatura } from '../../dominio/cartao.ts';
+import { datasDaFatura, faturaDaVez, resumoDaFatura, type ResumoFatura } from '../../dominio/cartao.ts';
 import { reais } from '../../dominio/lancamento.ts';
 import { diaCurto, diasEntre, fimDoMes, hoje, inicioDoMes, mesCurto, nomeDoMes, somarMeses } from '../../dominio/mes.ts';
 import { gastoDoOrcamento, orcamentosDoMes, porRecorrencia, ranking, totalDo, variacao, type Lado } from '../../dominio/resumo.ts';
@@ -8,7 +8,7 @@ import { faturasAbertas, limiteUsado, saldoDaConta, saldoGeral, type Saldo } fro
 import type { Conta, Lancamento, Somas } from '../../dominio/tipos.ts';
 import { ContextoCasca } from '../casca/Casca.tsx';
 import { Tela } from '../casca/Tela.tsx';
-import { useAlternarPago, useCategorias, useContas, useDoMes, useLista, usePendentes, usePeriodo, useSomas } from '../dados/consultas.ts';
+import { useCategorias, useContas, useDoMes, useLista, usePendentes, usePeriodo, useSomas } from '../dados/consultas.ts';
 import { aparelho } from '../dados/aparelho.ts';
 import { useAvisos } from '../dados/avisos.ts';
 import { useSessao } from '../dados/contexto.tsx';
@@ -16,6 +16,7 @@ import { Fluxo, porcento, Progresso, Ranking, Rosca } from '../ui/graficos.tsx';
 import { Estrela, Icone, Marca, type NomeIcone } from '../ui/Icone.tsx';
 import { SITUACAO } from '../ui/nomes.ts';
 import { Botao, BotaoIcone, Cartao, cx, Erro, MenuMais, Osso, Ossos, Selo, Valor, Vazio } from '../ui/pecas.tsx';
+import { Efetivar } from './Efetivar.tsx';
 import { useMenus } from './menus.tsx';
 
 /** O caminho do dinheiro no mês: como começou, onde está e onde deve terminar. */
@@ -98,23 +99,31 @@ function CartaoContas({ contas, todas, somas, doMes }: { contas: Conta[]; todas:
   );
 }
 
-/** Fatura do mês, limite e menu de cada cartão, logo abaixo da busca. */
-function CartaoCartoes({ cartoes, faturas, somas, mes }: { cartoes: Conta[]; faturas: ResumoFatura[] | null; somas: Somas | undefined; mes: string }) {
+/** O que diz a linha de baixo do cartão. Paga a fatura do mês, ela some e a seguinte entra no lugar, com a de antes lembrada numa linha só. */
+function SobreAFatura({ f, h }: { f: ResumoFatura & { anterior?: ResumoFatura }; h: string }) {
+  // Na fatura seguinte, o ano do dia fica de fora: a linha é curta e o mês já diz qual é.
+  const a = f.anterior, curto = (d: string) => diaCurto(d, a ? d : h), quando = h < f.fecha_em ? `fecha ${curto(f.fecha_em)}` : `${h > f.vence_em ? 'venceu' : 'vence'} ${curto(f.vence_em)}`;
+  if (!a) return <>{SITUACAO[f.situacao].nome}, {quando}</>;
+  return <><Icone nome="check" className="mr-0.5 inline size-4 align-[-3px] text-verde" />{nomeDoMes(a.mes, false)} {a.situacao === 'paga' ? 'paga' : 'sem compras'}<span aria-hidden="true"> · </span><span className="sr-only">, a de {nomeDoMes(f.mes, false).toLowerCase()} </span>{quando}</>;
+}
+
+/** Fatura da vez, limite e menu de cada cartão, logo abaixo da busca. */
+function CartaoCartoes({ cartoes, faturas, somas }: { cartoes: Conta[]; faturas: (ResumoFatura & { anterior?: ResumoFatura })[] | null; somas: Somas | undefined }) {
   const { abrir } = useSessao(), ir = useNavigate(), menu = useMenus(), h = hoje();
   if (!cartoes.length) return null;
   return (
     <Cartao titulo="Cartões de crédito" acoes={<><AbrirTela para="/cartoes" rotulo="Abrir cartões" /><MenuMais rotulo="Opções de cartões" itens={[{ nome: 'Novo cartão', icone: 'add', acao: () => ir('/cartoes?novo=1') }, { nome: 'Ver todos', icone: 'credit_card', acao: () => ir('/cartoes') }]} /></>}>
       <ul className={cx('grid gap-x-8', cartoes.length > 1 && 'lg:grid-cols-2')}>
         {cartoes.map((c, i) => {
-          const f = faturas?.[i], usado = somas ? limiteUsado(c, somas) : 0, s = f && SITUACAO[f.situacao], parcial = f && f.pago > 0 && f.falta > 0;
+          const f = faturas?.[i], usado = somas ? limiteUsado(c, somas) : 0, parcial = f && f.pago > 0 && f.falta > 0;
           return (
             <li key={c.id} className="flex flex-col gap-2 border-b border-linha/70 py-3 first:pt-1 last:border-0 last:pb-1">
               <div className="flex items-center gap-3">
-                <Link to={`/lancamentos?conta=${c.id}`} className="flex min-w-0 flex-1 items-center gap-3.5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} bandeira={c.bandeira} className="size-10" /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{c.nome}</span>{f && s && <span className={cx('block truncate text-[13px]', f.situacao === 'atrasada' ? 'text-vermelho' : 'text-fraco')}>{s.nome}{h < f.fecha_em ? `, fecha ${diaCurto(f.fecha_em)}` : `, ${h > f.vence_em ? 'venceu' : 'vence'} ${diaCurto(f.vence_em)}`}</span>}</span>
-                  <span className="text-right">{f ? <Valor v={parcial ? f.falta : Math.max(0, f.total)} tinta={f.situacao === 'atrasada' ? 'saida' : 'neutra'} className="block text-[17px] font-semibold" /> : <Osso className="h-5 w-24" />}<span className="block text-[12.5px] text-fraco">{parcial ? 'Falta pagar' : 'Fatura'}</span></span></Link>
+                <Link to={`/lancamentos?conta=${c.id}`} className="flex min-w-0 flex-1 items-center gap-3.5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} bandeira={c.bandeira} className="size-10" /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{c.nome}</span>{f && <span className={cx('block truncate text-[13px]', f.situacao === 'atrasada' ? 'text-vermelho' : 'text-fraco')}><SobreAFatura f={f} h={h} /></span>}</span>
+                  <span className="text-right">{f ? <Valor v={parcial ? f.falta : Math.max(0, f.total)} tinta={f.situacao === 'atrasada' ? 'saida' : 'neutra'} className="block text-[17px] font-semibold" /> : <Osso className="h-5 w-24" />}<span className="block text-[12.5px] whitespace-nowrap text-fraco">{parcial ? 'Falta pagar' : f?.anterior ? `Fatura de ${nomeDoMes(f.mes, false).toLowerCase()}` : 'Fatura'}</span></span></Link>
                 <MenuMais rotulo={`Opções de ${c.nome}`} itens={menu(c)} className="-mr-2" />
               </div>
-              {!!c.limite && <div className="flex items-center gap-3"><Progresso rotulo={`Limite usado de ${c.nome}`} parte={usado / c.limite} cor={c.cor ?? '#1e88e5'} /><span className="shrink-0 text-[12.5px] text-fraco">Livre <Valor v={c.limite - usado} tinta={usado > c.limite ? 'saida' : 'neutra'} /></span>{f && f.falta > 0 && h >= f.fecha_em && <Botao variante="suave" className="min-h-9 px-3.5 text-sm" onClick={() => abrir({ janela: 'fatura', cartao: c, mes })}>Pagar</Botao>}</div>}
+              {!!c.limite && <div className="flex items-center gap-3"><Progresso rotulo={`Limite usado de ${c.nome}`} parte={usado / c.limite} cor={c.cor ?? '#1e88e5'} /><span className="shrink-0 text-[12.5px] text-fraco">Livre <Valor v={c.limite - usado} tinta={usado > c.limite ? 'saida' : 'neutra'} /></span>{f && f.falta > 0 && h >= f.fecha_em && <Botao variante="suave" className="min-h-9 px-3.5 text-sm" onClick={() => abrir({ janela: 'fatura', cartao: c, mes: f.mes })}>Pagar</Botao>}</div>}
             </li>
           );
         })}
@@ -128,20 +137,23 @@ const NOMES_RECORRENCIA = { fixa: 'Fixas', parcelada: 'Parceladas', variavel: 'V
 
 export function Inicio() {
   const { mes, abrir } = useSessao(), { contas, cartoes, todas, isPending, error } = useContas(), { oculto, alternarOculto } = use(ContextoCasca), cats = useCategorias(), somas = useSomas(), antesSomas = useSomas(somarMeses(mes, -1)), doMes = useDoMes(), doMesAntes = useDoMes(somarMeses(mes, -1));
-  const orcamentos = useLista('orcamentos'), { lista: confirmadas } = useLista('faturas'), pendentes = usePendentes(), pagar = useAlternarPago(), ir = useNavigate(), h = hoje(), agora = h.slice(0, 7), [lado, setLado] = useState<Lado>('despesa');
+  const orcamentos = useLista('orcamentos'), { lista: confirmadas } = useLista('faturas'), pendentes = usePendentes(), ir = useNavigate(), h = hoje(), agora = h.slice(0, 7), [lado, setLado] = useState<Lado>('despesa');
   const seis = usePeriodo(inicioDoMes(somarMeses(mes, -5)), fimDoMes(mes));
+  // No mês de hoje, a fatura já paga dá lugar à seguinte: para isso, as compras que vencem no mês que vem.
+  const seguinte = somarMeses(mes, 1), doSeguinte = usePeriodo(inicioDoMes(seguinte), fimDoMes(seguinte), 'caixa_em', mes === agora && cartoes.length > 0);
   const saldo = somas.data && !isPending ? saldoGeral(todas, somas.data) : null, saldoAntes = antesSomas.data && !isPending ? saldoGeral(todas, antesSomas.data) : null;
   const ls = doMes.data ?? [], fatias = useMemo(() => ranking(doMes.data ?? [], cats.categorias, lado), [doMes.data, cats.categorias, lado]);
   const total = (lado: Lado, d = doMes.data) => (d ? totalDo(d, lado) : undefined);
   const faturas = cartoes.map((c) => resumoDaFatura(c, mes, ls, h, confirmadas)), totalFaturas = doMes.data && faturas.reduce((t, f) => t + Math.max(0, f.total), 0), faturasAntes = doMesAntes.data && cartoes.reduce((t, c) => t + Math.max(0, resumoDaFatura(c, somarMeses(mes, -1), doMesAntes.data!, h).total), 0);
+  const daVez = doMes.data && !doSeguinte.isLoading ? cartoes.map((c) => faturaDaVez(c, mes, ls, doSeguinte.data, h, confirmadas)) : null;
   const recorrencia = porRecorrencia(ls, 'despesa'), dosOrcamentos = orcamentosDoMes(orcamentos.lista, mes);
   const fluxo = Array.from({ length: 6 }, (_, i) => somarMeses(mes, i - 5)).map((m) => { const d = (seis.data ?? []).filter((l) => l.mes_caixa === m); return { mes: m, curto: mesCurto(m), longo: nomeDoMes(m), receita: Math.max(0, totalDo(d, 'receita')), despesa: Math.max(0, totalDo(d, 'despesa')) }; });
 
   // Faturas sem pagar entram na lista de próximos vencimentos como uma conta só.
   const abertas = somas.data ? cartoes.filter((c) => faturasAbertas(c, somas.data!) < 0).map((c) => ({ c, falta: -faturasAbertas(c, somas.data!), vence: datasDaFatura(c, mes, confirmadas).vence_em })) : [];
   const proximos = [
-    ...(pendentes.data ?? []).filter((l) => !(l.tipo === 'transferencia' && l.valor > 0)).map((l) => ({ id: l.id, vence: l.vence_em, nome: l.descricao, valor: l.valor, visual: l.tipo === 'transferencia' ? { nome: '', cor: '#1e88e5', icone: 'payments' } : cats.visual(l.categoria_id), bandeira: undefined as string | null | undefined, tocar: () => abrir({ janela: 'lancamento', lancamento: l }), pagar: () => pagar(l), verbo: l.tipo === 'receita' ? 'Receber' : l.tipo === 'transferencia' ? 'Efetivar' : 'Pagar' })),
-    ...abertas.map(({ c, falta, vence }) => ({ id: c.id, vence, nome: `Fatura ${c.nome}`, valor: -falta, visual: { nome: c.nome, cor: c.cor ?? '#546e7a', icone: c.icone }, bandeira: c.bandeira, tocar: () => ir('/cartoes'), pagar: () => abrir({ janela: 'fatura', cartao: c, mes }), verbo: 'Pagar' })),
+    ...(pendentes.data ?? []).filter((l) => !(l.tipo === 'transferencia' && l.valor > 0)).map((l) => ({ id: l.id, vence: l.vence_em, nome: l.descricao, valor: l.valor, visual: l.tipo === 'transferencia' ? { nome: '', cor: '#1e88e5', icone: 'payments' } : cats.visual(l.categoria_id), bandeira: undefined as string | null | undefined, tocar: () => abrir({ janela: 'lancamento', lancamento: l }), l: l as Lancamento | undefined, pagar: () => {}, verbo: l.tipo === 'receita' ? 'Receber' : l.tipo === 'transferencia' ? 'Efetivar' : 'Pagar' })),
+    ...abertas.map(({ c, falta, vence }) => ({ id: c.id, vence, nome: `Fatura ${c.nome}`, valor: -falta, visual: { nome: c.nome, cor: c.cor ?? '#546e7a', icone: c.icone }, bandeira: c.bandeira, tocar: () => ir('/cartoes'), l: undefined, pagar: () => abrir({ janela: 'fatura', cartao: c, mes }), verbo: 'Pagar' })),
   ].sort((a, b) => a.vence.localeCompare(b.vence));
   const atrasados = proximos.filter((p) => p.vence < h && p.valor < 0);
 
@@ -159,7 +171,8 @@ export function Inicio() {
           return (
             <li key={p.id} className="flex items-center gap-1 border-b border-linha/70 last:border-0">
               <button type="button" onClick={p.tocar} className="-ml-2 flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-2xl px-2 text-left hover:bg-manso"><Selo nome={p.visual.nome} cor={p.visual.cor} icone={p.visual.icone} bandeira={p.bandeira} quadrado={p.bandeira !== undefined} /><span className="min-w-0 flex-1"><span className="block truncate">{p.nome}</span><span className={cx('block text-[13px]', d < 0 && p.valor < 0 ? 'text-vermelho' : 'text-fraco')}>{d < 0 ? `Venceu ${diaCurto(p.vence)}` : d === 0 ? 'Vence hoje' : d === 1 ? 'Vence amanhã' : `Vence ${diaCurto(p.vence)}`}</span></span><Valor v={p.valor} tinta="auto" /></button>
-              <BotaoIcone nome="check_circle" rotulo={p.verbo} onClick={p.pagar} tamanho="size-6" className="text-azul-forte" />
+              {p.l ? <Efetivar l={p.l} rotulo={`${p.verbo} ${p.nome}`} className="toque grid size-11 shrink-0 place-items-center rounded-full text-azul-forte transition-colors md:size-9"><Icone nome="check_circle" className="size-6" /></Efetivar>
+                : <BotaoIcone nome="check_circle" rotulo={p.verbo} onClick={p.pagar} tamanho="size-6" className="text-azul-forte" />}
             </li>
           );
         })}</ul>
@@ -187,7 +200,7 @@ export function Inicio() {
               <Resumo icone="credit_card" cor="azul" valor={totalFaturas} nome="Total de faturas" agora={totalFaturas} antes={faturasAntes} bomSubir={false} mes={mes} para="/cartoes" />
             </div>
           </section>
-          <CartaoCartoes cartoes={cartoes} faturas={doMes.data ? faturas : null} somas={somas.data} mes={mes} />
+          <CartaoCartoes cartoes={cartoes} faturas={daVez} somas={somas.data} />
           <CartaoContas contas={contas} todas={todas} somas={somas.data} doMes={doMes.data} />
           {quadroProximos}
           <div className="max-md:order-3 md:hidden">{quadroRanking}</div>

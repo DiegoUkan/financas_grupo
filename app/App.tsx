@@ -1,12 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Link, Route, Routes, useLocation } from 'react-router';
+import { Link, Route, Routes, useLocation, useSearchParams } from 'react-router';
+import { toast } from 'sonner';
 import { hoje } from '../dominio/mes.ts';
 import type { Mapa, Pessoa } from '../dominio/tipos.ts';
 import { nomeDoEspaco, padraoDe } from '../dominio/visao.ts';
 import { Casca } from './casca/Casca.tsx';
 import { Tela } from './casca/Tela.tsx';
-import { ContextoSessao, useServidor, type Abrir, type Sessao } from './dados/contexto.tsx';
+import { ContextoSessao, useServidor, useSessao, type Abrir, type Sessao } from './dados/contexto.tsx';
 import { Busca } from './telas/Busca.tsx';
 import { CriarEspaco, Entrar } from './telas/Entrar.tsx';
 import { FormLancamento } from './telas/FormLancamento.tsx';
@@ -47,6 +48,23 @@ function Porta() {
   return <Dentro key={pessoa.data.id} pessoa={pessoa.data} mapa={espacos.data} />;
 }
 
+/**
+ * Abre um lançamento pelo endereço (?abrir=id, e &ditar=1 para já ouvir), de qualquer tela. É para onde levam o aviso
+ * de "lançado" do celular e a notificação do assistente numa conversa sobre um lançamento.
+ */
+function AbrirPeloEndereco() {
+  const [p, setP] = useSearchParams(), id = p.get('abrir'), ditar = p.get('ditar') === '1', s = useServidor(), { espacos, abrir } = useSessao();
+  useEffect(() => {
+    if (!id) return;
+    setP((x) => { const resto = new URLSearchParams(x); resto.delete('abrir'); resto.delete('ditar'); return resto; }, { replace: true });
+    s.porIds(espacos.map((e) => e.id), [id]).then(
+      ([l]) => { if (l) abrir({ janela: 'lancamento', lancamento: l, ditar }); else toast.error('Este lançamento não existe mais.'); },
+      () => toast.error('Não deu para abrir o lançamento. Confira a internet.'),
+    );
+  }, [id]); // uma vez por endereço: o resto muda a cada tela e abriria de novo
+  return null;
+}
+
 /** Os marcados valem até fechar o app; ao abrir de novo, volta o padrão escolhido nos Ajustes. */
 const MARCADOS = 'visao';
 const lerMarcados = (): string[] => { try { return JSON.parse(sessionStorage.getItem(MARCADOS) ?? '[]') as string[]; } catch { return []; } };
@@ -83,6 +101,7 @@ function Dentro({ pessoa, mapa }: { pessoa: Pessoa; mapa: Mapa }) {
   const fechar = () => setAberta(null);
   return (
     <ContextoSessao value={sessao}>
+      <AbrirPeloEndereco />
       <Casca>
         <Suspense fallback={<Tela titulo="" semMes semNovo><Ossos linhas={6} /></Tela>}>
           <Routes>

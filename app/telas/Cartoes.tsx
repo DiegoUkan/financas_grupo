@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { BANDEIRAS, bancoPeloNome } from '../../dominio/bancos.ts';
-import { datasDaFatura, resumoDaFatura } from '../../dominio/cartao.ts';
+import { datasDaFatura, faturaDaVez, resumoDaFatura } from '../../dominio/cartao.ts';
 import { reais } from '../../dominio/lancamento.ts';
 import { diaCurto, diasEntre, fimDoMes, hoje, inicioDoMes, nomeDoMes, somarMeses } from '../../dominio/mes.ts';
 import { limiteUsado } from '../../dominio/saldo.ts';
@@ -111,20 +111,23 @@ function FaturasFuturas({ cartoes }: { cartoes: Conta[] }) {
 
 export function Cartoes() {
   const { mes, abrir } = useSessao(), { cartoes, todas, porId, isPending, error, refetch } = useContas(), faturas = useLista('faturas'), doMes = useDoMes(), somas = useSomas(), menu = useMenus(), ir = useNavigate(), [p, setP] = useSearchParams(), h = hoje();
-  const [criando, setCriando] = useState(!!p.get('novo')), [arquivados, setArquivados] = useState(false);
+  const [criando, setCriando] = useState(!!p.get('novo')), [arquivados, setArquivados] = useState(false), [verPaga, setVerPaga] = useState<string[]>([]);
+  // No mês de hoje, a fatura já paga dá lugar à seguinte. Um toque na linha de baixo volta a mostrar a paga.
+  const seguinte = somarMeses(mes, 1), doSeguinte = usePeriodo(inicioDoMes(seguinte), fimDoMes(seguinte), 'caixa_em', mes === h.slice(0, 7) && cartoes.length > 0);
   const fechar = () => { setCriando(false); if (p.get('novo')) setP({}, { replace: true }); };
   const guardados = todas.filter((c) => c.arquivada && c.tipo === 'cartao'), mostrar = arquivados ? guardados : cartoes;
-  const linhas = mostrar.map((c) => ({ c, f: resumoDaFatura(c, mes, doMes.data ?? [], h, faturas.lista), usado: somas.data ? limiteUsado(c, somas.data) : 0 }));
+  const linhas = mostrar.map((c) => ({ c, f: resumoDaFatura(c, mes, doMes.data ?? [], h, faturas.lista), vez: faturaDaVez(c, mes, doMes.data ?? [], doSeguinte.data, h, faturas.lista), usado: somas.data ? limiteUsado(c, somas.data) : 0 }));
   const total = linhas.reduce((t, l) => ({ livre: t.livre + (l.c.limite ?? 0) - l.usado, faturas: t.faturas + Math.max(0, l.f.total), falta: t.falta + Math.max(0, l.f.falta) }), { livre: 0, faturas: 0, falta: 0 });
   const reabrir = (c: Conta) => { const ls = (doMes.data ?? []).filter((l) => l.conta_id === c.id && l.tipo === 'pagamento_fatura'); if (ls[0]) abrir({ janela: 'lancamento', lancamento: ls[0] }); };
   const resumo = <dl className="flex rounded-cartao bg-papel py-3 text-texto md:gap-x-8 md:px-6">{([['Faturas do mês', total.faturas], ['Falta pagar', total.falta], ['Limite livre', total.livre]] as const).map(([n, v]) => <div key={n} className="flex flex-1 flex-col items-center md:flex-row md:justify-center md:gap-2"><dt className="text-[12.5px] whitespace-nowrap text-fraco md:text-sm">{n}</dt><dd><Valor v={v} className="font-semibold" /></dd></div>)}</dl>;
   return (
     <Tela titulo="Cartões" topo={cartoes.length > 0 && resumo} novo={() => setCriando(true)} rotuloNovo="Novo cartão" acoes={[{ nome: 'Novo cartão', icone: 'add', acao: () => setCriando(true) }, guardados.length > 0 && { nome: arquivados ? 'Ver cartões ativos' : `Ver arquivados (${guardados.length})`, icone: 'archive', acao: () => setArquivados(!arquivados) }]}>
       {(error || doMes.error) && <Erro erro={error ?? doMes.error} tentar={() => { refetch(); doMes.refetch(); }} />}
-      {isPending || doMes.isPending ? <Cartao><Ossos linhas={5} /></Cartao> : !mostrar.length ? <Cartao><Vazio icone="credit_card" titulo={arquivados ? 'Nenhum cartão arquivado' : 'Nenhum cartão ainda'} acao={!arquivados && <Botao icone="add" onClick={() => setCriando(true)}>Cadastrar cartão</Botao>}>{!arquivados && 'Cadastre o limite e o vencimento. O app descobre em qual fatura cai cada compra.'}</Vazio></Cartao> : (
+      {isPending || doMes.isPending || doSeguinte.isLoading ? <Cartao><Ossos linhas={5} /></Cartao> : !mostrar.length ? <Cartao><Vazio icone="credit_card" titulo={arquivados ? 'Nenhum cartão arquivado' : 'Nenhum cartão ainda'} acao={!arquivados && <Botao icone="add" onClick={() => setCriando(true)}>Cadastrar cartão</Botao>}>{!arquivados && 'Cadastre o limite e o vencimento. O app descobre em qual fatura cai cada compra.'}</Vazio></Cartao> : (
         <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 md:gap-4 xl:grid-cols-3">
-          {linhas.map(({ c, f, usado }) => {
-            const s = SITUACAO[f.situacao], parcial = f.pago > 0 && f.falta > 0, livre = (c.limite ?? 0) - usado, dias = diasEntre(h, f.vence_em);
+          {linhas.map(({ c, f: doMesmo, vez, usado }) => {
+            const anterior = vez.anterior, paga = verPaga.includes(c.id), f = anterior && !paga ? vez : doMesmo, s = SITUACAO[f.situacao], parcial = f.pago > 0 && f.falta > 0, livre = (c.limite ?? 0) - usado, dias = diasEntre(h, f.vence_em);
+            const alternar = () => setVerPaga((v) => (paga ? v.filter((x) => x !== c.id) : [...v, c.id])), nome = nomeDoMes(f.mes, false).toLowerCase();
             return (
               <li key={c.id}><Cartao semMargem className="h-full">
                 <div className="flex items-center gap-3 pt-4 pr-2 pl-5"><Selo quadrado nome={c.nome} cor={c.cor} icone={c.icone} bandeira={c.bandeira} className="size-11" /><div className="min-w-0 flex-1"><h2 className="truncate text-[17px] font-medium">{c.nome}</h2><p className="flex items-center gap-1 text-[13.5px] text-fraco">{[BANDEIRAS.find((b) => b.id === c.bandeira)?.nome, c.final_cartao && `final ${c.final_cartao}`].filter(Boolean).join(', ') || 'Cartão de crédito'}</p><DoEspaco id={c.espaco_id} className="mt-1" /></div>
@@ -133,9 +136,10 @@ export function Cartoes() {
                 <dl className="mt-3 grid grid-cols-3 px-5 [&_dt]:text-[13px] [&_dt]:text-fraco [&>div:last-child]:text-right [&>div:nth-child(2)]:text-center"><div><dt>Limite</dt><dd><Valor v={c.limite ?? 0} /></dd></div><div><dt>Em aberto</dt><dd><Valor v={usado} /></dd></div><div><dt>Livre</dt><dd><Valor v={livre} tinta={livre < 0 ? 'saida' : 'neutra'} /></dd></div></dl>
                 <div className="px-5 pt-2 pb-4"><Progresso rotulo="Limite usado" parte={c.limite ? usado / c.limite : 0} cor={c.cor ?? '#1e88e5'} className="h-3!" /></div>
                 <dl className="mx-5 grid grid-cols-3 border-y border-dashed border-linha py-3 [&_dt]:text-[13px] [&_dt]:text-fraco [&>div:last-child]:text-right [&>div:nth-child(2)]:text-center"><div className="min-w-0"><dt>Conta</dt><dd className="truncate">{c.conta_pagamento_id ? nomeDaConta(porId.get(c.conta_pagamento_id)) : 'Nenhuma'}</dd></div><div><dt>{h >= f.fecha_em ? 'Fechou' : 'Fecha'}</dt><dd>{diaCurto(f.fecha_em)}</dd></div><div><dt>{h > f.vence_em ? 'Venceu' : 'Vence'}</dt><dd>{diaCurto(f.vence_em)}</dd></div></dl>
-                <div className="flex items-baseline justify-between px-5 pt-3"><span>{parcial ? 'Falta pagar' : 'Fatura'}</span><Valor v={parcial ? f.falta : Math.max(0, f.total)} className="text-xl font-semibold" tinta={f.situacao === 'atrasada' ? 'saida' : 'neutra'} /></div>
+                <div className="flex items-baseline justify-between gap-3 px-5 pt-3"><span className="min-w-0">{parcial ? 'Falta pagar' : anterior ? `Fatura de ${nome}` : 'Fatura'}</span><Valor v={parcial ? f.falta : Math.max(0, f.total)} className="text-xl font-semibold" tinta={f.situacao === 'atrasada' ? 'saida' : 'neutra'} /></div>
+                {anterior && <button type="button" onClick={alternar} className="mx-3 -mb-1 flex min-h-8 items-center gap-1 self-start rounded-full px-2 text-[13px] text-fraco hover:bg-manso hover:text-texto">{paga ? <>Ver a de {nomeDoMes(vez.mes, false).toLowerCase()}<Icone nome="chevron_right" className="size-4" /></> : <><Icone nome="check" className="size-4 text-verde" />{nomeDoMes(anterior.mes, false)} {anterior.situacao === 'paga' ? 'paga' : 'sem compras'}</>}</button>}
                 <div className="mt-auto flex min-h-14 items-center gap-2 pr-2.5 pb-2 pl-5"><Etiqueta tom={s.tom} icone={s.icone}>{parcial ? `${s.nome}, paga em parte` : s.nome}</Etiqueta>{['aberta', 'fechada'].includes(f.situacao) && dias >= 0 && dias <= 7 && <span className="text-[13px] whitespace-nowrap text-fraco max-lg:hidden">{dias === 0 ? 'vence hoje' : dias === 1 ? 'vence amanhã' : `vence em ${dias} dias`}</span>}<span className="flex-1" />
-                  {f.situacao === 'paga' && f.pago > 0 ? <Botao variante="texto" icone="undo" className="px-3 text-sm" onClick={() => reabrir(c)}>Reabrir</Botao> : f.falta > 0 && <Botao variante="texto" icone="check_circle" className="px-3 text-sm whitespace-nowrap" onClick={() => abrir({ janela: 'fatura', cartao: c, mes })}>Registrar pagamento</Botao>}</div>
+                  {f.situacao === 'paga' && f.pago > 0 ? f.mes === mes && <Botao variante="texto" icone="undo" className="px-3 text-sm" onClick={() => reabrir(c)}>Reabrir</Botao> : f.falta > 0 && <Botao variante="texto" icone="check_circle" className="px-3 text-sm whitespace-nowrap" onClick={() => abrir({ janela: 'fatura', cartao: c, mes: f.mes })}>Registrar pagamento</Botao>}</div>
               </Cartao></li>
             );
           })}

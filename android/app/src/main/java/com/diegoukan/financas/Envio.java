@@ -127,7 +127,10 @@ final class Envio {
         return b.toString("UTF-8");
     }
 
-    /** Um aviso discreto, sem som: o que entrou, ou o que espera a pessoa escolher. Tocar abre a tela certa. */
+    /**
+     * Um aviso discreto, sem som: o que entrou, ou o que espera a pessoa escolher. Tocar no que entrou abre o lançamento
+     * para editar; "Ditar detalhes" abre já ouvindo, para contar ao assistente o que mudar.
+     */
     private static void mostrar(Context c, String id, JSONObject r, boolean lancado) {
         NotificationManagerCompat nm = NotificationManagerCompat.from(c);
         if (!nm.areNotificationsEnabled()) return;
@@ -145,9 +148,10 @@ final class Envio {
             titulo = "Para conferir: " + descricao + ", " + valor;
             texto = "parecido".equals(r.optString("motivo")) ? "Já existe um lançamento igual neste dia. Toque para decidir." : "Escolha a conta e ele entra. Das próximas vezes, entra sozinho.";
         }
-        String rota = lancado ? "/lancamentos" : "/avisos";
-        Intent abre = new Intent(c, MainActivity.class).putExtra(MainActivity.ROTA, rota).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        PendingIntent toque = PendingIntent.getActivity(c, id.hashCode(), abre, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        String lancamento = r.optString("id");
+        boolean editar = lancado && lancamento.matches("[\\w-]{1,64}");
+        String rota = editar ? "/lancamentos?abrir=" + lancamento : lancado ? "/lancamentos" : "/avisos";
+        PendingIntent toque = abrir(c, rota, id.hashCode());
         NotificationCompat.Builder n = new NotificationCompat.Builder(c, CANAL)
             .setSmallIcon(R.drawable.ic_lancado)
             .setColor(0xFF1E86E0)
@@ -158,10 +162,17 @@ final class Envio {
             .setAutoCancel(true)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_LOW);
+        if (editar) n.addAction(new NotificationCompat.Action.Builder(0, "Ditar detalhes", abrir(c, rota + "&ditar=1", (id + ":ditar").hashCode())).build());
         try {
             nm.notify(id.hashCode(), n.build());
         } catch (SecurityException semLicenca) {
             // A pessoa tirou a licença de notificar: o lançamento entrou do mesmo jeito.
         }
+    }
+
+    /** Cada destino com o seu código, senão o Android junta os dois num só. */
+    private static PendingIntent abrir(Context c, String rota, int codigo) {
+        Intent abre = new Intent(c, MainActivity.class).putExtra(MainActivity.ROTA, rota).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        return PendingIntent.getActivity(c, codigo, abre, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 }

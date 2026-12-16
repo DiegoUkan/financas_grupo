@@ -2,7 +2,7 @@ import { keepPreviousData, onlineManager, useQuery, useQueryClient, type QueryCl
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import { toast } from 'sonner';
 import { datasCalculadas, type Contexto } from '../../dominio/lancamento.ts';
-import { fimDoMes, hoje, inicioDoMes, somarMeses } from '../../dominio/mes.ts';
+import { diaCurto, fimDoMes, hoje, inicioDoMes, somarMeses } from '../../dominio/mes.ts';
 import { gerarFixas } from '../../dominio/series.ts';
 import type { Categoria, Conta, Lancamento, Linhas, Operacao } from '../../dominio/tipos.ts';
 import { marcarExternas } from '../../dominio/visao.ts';
@@ -159,13 +159,14 @@ export function useGravar() {
   }, [cache, todos]);
 }
 
-/** Marca como pago hoje, ou volta para pendente. Numa transferência, as duas pontas mudam juntas. */
+/** Marca como pago no `dia` (sem dizer, hoje), ou volta para pendente. Numa transferência, as duas pontas mudam juntas. */
 export function useAlternarPago() {
   const gravar = useGravar(), s = useServidor(), { porId } = useContas();
-  return useCallback(async (l: Lancamento) => {
-    const efetivado_em = l.efetivado_em ? null : hoje();
+  return useCallback(async (l: Lancamento, dia?: string) => {
+    const efetivado_em = l.efetivado_em ? null : (dia ?? hoje());
     const linhas = l.grupo_id && l.grupo_tipo !== 'divisao' ? await s.ligados('grupo_id', l.grupo_id) : [l];
-    const texto = !efetivado_em ? 'Voltou para pendente' : l.tipo === 'receita' ? 'Marcado como recebido' : l.tipo === 'transferencia' ? 'Transferência feita' : 'Marcado como pago';
+    const quando = efetivado_em && efetivado_em !== hoje() ? ` em ${diaCurto(efetivado_em)}` : '';
+    const texto = !efetivado_em ? 'Voltou para pendente' : (l.tipo === 'receita' ? 'Marcado como recebido' : l.tipo === 'transferencia' ? 'Transferência feita' : 'Marcado como pago') + quando;
     try {
       await gravar(linhas.map((x) => atualizar('lancamentos', { ...x, efetivado_em, ...datasCalculadas({ ...x, efetivado_em }, porId.get(x.conta_id)?.tipo === 'cartao') })), texto);
     } catch (e) { toast.error((e as Error).message); }

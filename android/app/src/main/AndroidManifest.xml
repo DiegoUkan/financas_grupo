@@ -66,6 +66,11 @@
             </intent-filter>
         </service>
 
+        <!-- Botões e caixa de resposta da notificação do assistente. Só o próprio app chama. -->
+        <receiver
+            android:name=".RespostaDoAssistente"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

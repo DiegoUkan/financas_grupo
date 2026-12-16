@@ -41,6 +41,8 @@ export type Lancamento = Visibilidade & {
   grupo_id: string | null; grupo_tipo: 'transferencia' | 'pagamento_fatura' | 'divisao' | null;
   serie_id: string | null; parcela: number | null; parcelas: number | null;
   observacoes: string | null; etiquetas: string[]; origem: (typeof ORIGENS)[number]; origem_chave: string | null; importacao_id: string | null;
+  /** Quanto do valor é IOF e quanto é juros, em centavos e positivos: o valor já inclui os dois. Vazio: não informado. */
+  iof?: number | null; juros?: number | null;
   /** Só na tela, nunca gravado: o outro lado desta transferência está num espaço fora da visão. */ externa?: boolean;
 };
 export type Serie = Visibilidade & {

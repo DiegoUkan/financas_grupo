@@ -1,7 +1,7 @@
 // Respostas prontas: cada linha de opções vira os botões da pergunta logo acima dela.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ehOutro, juntar, separarOpcoes } from '../dominio/opcoes.ts';
+import { ehOutro, juntar, paraAviso, separarOpcoes } from '../dominio/opcoes.ts';
 
 test('opções: uma pergunta no fim, como antes', () => {
   assert.deepEqual(separarOpcoes('Foi combustível ou manutenção?\n[opções: Combustível | Manutenção | Outro]'), [{ texto: 'Foi combustível ou manutenção?', opcoes: ['Combustível', 'Manutenção', 'Outro'] }]);
@@ -23,4 +23,12 @@ test('opções: escolhas juntas e o "Outro"', () => {
   assert.equal(juntar(['A', 'B', 'C']), 'A, B e C');
   assert.equal(juntar(['A']), 'A');
   assert.ok(ehOutro('Outro') && ehOutro('outra conta') && !ehOutro('Outubro'));
+});
+
+test('notificação: texto corrido e os botões só de uma pergunta', () => {
+  assert.deepEqual(paraAviso('A despesa de **R$ 80,00** foi de quê?\n[opções: Combustível | Manutenção | Outro]'), { corpo: 'A despesa de R$ 80,00 foi de quê?', opcoes: ['Combustível', 'Manutenção', 'Outro'] });
+  // Duas perguntas: a resposta junta as duas, o que um botão só não faz. Fica para escrever.
+  assert.deepEqual(paraAviso('Quanto foi?\n[opções: R$ 5,00 | Outro]\nEm qual conta?\n[opções: Nubank | Itaú]').opcoes, []);
+  assert.equal(paraAviso('Ainda vencem:\n- **Luz**, R$ 120,00\n\n- Água').corpo, 'Ainda vencem:\n• Luz, R$ 120,00\n• Água');
+  assert.equal(paraAviso('[opções: Sim | Não]').corpo, 'O assistente respondeu.');
 });

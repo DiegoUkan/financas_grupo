@@ -27,6 +27,7 @@ function traduzir(e: unknown): Error {
   if (e.code === 409) return new ErroAmigavel('Isso já existe ou foi alterado por outra pessoa agora há pouco. Confira e tente de novo.');
   if (e.code === 404) return new ErroAmigavel('Isso não existe mais. Outra pessoa pode ter excluído.');
   if (e.code >= 500 || !e.code) return new ErroAmigavel('O servidor não respondeu. Tente de novo em instantes.');
+  if (/unknown attribute: "(iof|juros)"/i.test(e.message)) return new ErroAmigavel('O banco ainda não tem os campos de IOF e juros. No computador do servidor, rode npm run banco:aplicar uma vez e salve de novo.');
   return new ErroAmigavel(`Não foi possível salvar (${e.type || e.code}).`);
 }
 const tentar = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { throw e instanceof ErroAmigavel ? e : traduzir(e); } };
@@ -37,8 +38,15 @@ const ler = <T>(r: Crua): T => {
   for (const [k, v] of Object.entries(r)) if (!k.startsWith('$')) l[k] = typeof v === 'bigint' ? Number(v) : v;
   return l as T;
 };
-/** `externa` só existe na tela. */
-const dados = ({ id: _, externa: __, ...resto }: { id: string; externa?: unknown }) => resto;
+/**
+ * `externa` só existe na tela. IOF e juros vazios não vão: assim o app grava normalmente num banco que ainda não tem
+ * essas colunas (npm run banco:aplicar cria). Para tirar um valor que existia, o app grava 0.
+ */
+const dados = ({ id: _, externa: __, ...resto }: { id: string; externa?: unknown }) => {
+  const d: Record<string, unknown> = resto;
+  for (const k of ['iof', 'juros']) if (d[k] == null) delete d[k];
+  return d;
+};
 
 export function criarAppwrite(endpoint: string, projeto: string, jwt?: string): Servidor {
   const cliente = new Client().setEndpoint(endpoint).setProject(projeto);

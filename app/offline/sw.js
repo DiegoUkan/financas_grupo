@@ -16,3 +16,26 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(caches.match(e.request, { ignoreSearch: true, ignoreVary: true }).then((r) => r ?? fetch(e.request)));
   }
 });
+
+// Notificação do assistente (Windows, Mac, navegador do celular). Um botão responde na conversa; o corpo abre a tela.
+self.addEventListener('notificationclick', (e) => {
+  const d = e.notification.data;
+  if (!d?.sessao) return;
+  e.notification.close();
+  const n = /^o(\d+)$/.exec(e.action ?? '');
+  const resposta = e.action === 'sim' || e.action === 'nao' ? (d.confirmar ? { sessao: d.sessao, acao: d.confirmar.acao, sim: e.action === 'sim' } : null)
+    : n && d.botoes?.[Number(n[1])] ? { sessao: d.sessao, texto: d.botoes[Number(n[1])] } : null;
+  e.waitUntil((async () => {
+    const janelas = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const janela = janelas.find((j) => j.focused) ?? janelas.find((j) => j.visibilityState === 'visible') ?? janelas[0];
+    if (janela) {
+      // Respondeu pelo botão: a conversa segue com o site onde está. Clicou no corpo: a janela vem para a frente na conversa.
+      janela.postMessage({ tipo: 'assistente', resposta, rota: resposta ? null : d.rota });
+      if (!resposta) await janela.focus().catch(() => {});
+      return;
+    }
+    // Site fechado: abre na conversa, com a resposta guardada para o app mandar assim que carregar.
+    if (resposta) await caches.open('respostas').then((c) => c.put('/resposta', new Response(JSON.stringify(resposta), { headers: { 'content-type': 'application/json' } })));
+    await self.clients.openWindow(d.rota);
+  })());
+});

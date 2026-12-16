@@ -1,10 +1,11 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { Dialog } from 'radix-ui';
-import { createContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router';
 import { aparelho } from '../dados/aparelho.ts';
 import { avisarVersaoNova, iniciarAtualizacao, useAtualizacao } from '../dados/atualizacao.ts';
 import { useLancarAvisos } from '../dados/avisos.ts';
+import { useAvisosDeFora, useFilaDeRespostas } from '../dados/avisos-ia.tsx';
 import { useGerarFixas } from '../dados/consultas.ts';
 import { useServidor, useSessao } from '../dados/contexto.tsx';
 import { Estrela, Icone, Marca, type NomeIcone } from '../ui/Icone.tsx';
@@ -28,6 +29,7 @@ export const MENU: ({ para: string; nome: string; icone: NomeIcone | 'estrela' }
   ...(aparelho ? [{ para: '/avisos', nome: 'Avisos do banco', icone: 'notifications' } as const] : []), 'linha',
   { para: '/ajustes', nome: 'Ajustes', icone: 'settings' },
 ];
+const Responder = lazy(async () => ({ default: (await import('../telas/Responder.tsx')).Responder }));
 const Figura = ({ nome }: { nome: NomeIcone | 'estrela' }) => (nome === 'estrela' ? <Estrela className="size-6" /> : <Icone nome={nome} className="size-6" />);
 
 export type Tema = 'sistema' | 'claro' | 'escuro';
@@ -57,6 +59,9 @@ export function Casca({ children }: { children: ReactNode }) {
   // Tocar no aviso de "lançado" ou "para conferir" abre a tela certa.
   const irPara = useNavigate();
   useEffect(() => { if (!aparelho) return; const h = aparelho.addListener('abrir', ({ rota }) => { if (rota.startsWith('/')) void irPara(rota); }); return () => { void h.then((x) => x.remove()); }; }, [irPara]);
+  // Respostas ao assistente dadas na notificação ou no aviso: quem manda à conversa só carrega quando chega a primeira.
+  const ir = useCallback((rota: string) => { if (rota.startsWith('/')) void irPara(rota); }, [irPara]), respostas = useFilaDeRespostas();
+  useAvisosDeFora(ir);
   useEffect(() => { setGaveta(false); scrollTo(0, 0); }, [pathname]);
   useEffect(() => { const f = () => setEscuro(aplicarTema()); doSistema.addEventListener('change', f); return () => doSistema.removeEventListener('change', f); }, []);
   const valor = useMemo(() => {
@@ -79,6 +84,7 @@ export function Casca({ children }: { children: ReactNode }) {
         {children}
       </div>
       <Gaveta aberta={gaveta} fechar={() => setGaveta(false)} />
+      {respostas.length > 0 && <Suspense fallback={null}><Responder /></Suspense>}
       {!online && (
         <p role="status" className="pointer-events-none fixed bottom-4 left-4 z-30 flex max-w-[calc(100vw-7rem)] items-center gap-2 rounded-2xl bg-ambar-leve px-3.5 py-2 text-[13px] font-medium text-ambar shadow-lg">
           <Icone nome="cloud_off" className="size-4.5" />Sem internet: novos lançamentos serão enviados depois

@@ -1,6 +1,7 @@
 import { Command } from 'cmdk';
 import { Popover, Switch } from 'radix-ui';
 import { useId, useState, type ComponentProps, type ReactNode } from 'react';
+import { reais } from '../../dominio/lancamento.ts';
 import { hoje, somarDias } from '../../dominio/mes.ts';
 import { Icone, type NomeIcone } from './Icone.tsx';
 import { cx, Selo } from './pecas.tsx';
@@ -39,6 +40,35 @@ export function Dinheiro({ rotulo, valor, mudar, erro, grande, tinta, dica, foco
     <Campo rotulo={rotulo} erro={erro} dica={dica}>
       {(id) => grande ? <span className={cx('flex items-baseline gap-2 border-b-2 border-linha pb-1 transition-colors focus-within:border-azul', erro && 'border-vermelho', tinta)}><span className="text-xl font-medium">R$</span>{campo(id, 'min-w-0 flex-1 bg-transparent text-[34px] leading-tight font-semibold outline-none')}</span>
         : <span className={cx(caixa, erro && 'border-vermelho')}><span className="text-fraco">R$</span>{campo(id, 'num min-w-0 flex-1 bg-transparent py-2 text-base outline-none')}</span>}
+    </Campo>
+  );
+}
+
+export type ValorOuTaxa = { modo: 'reais' | 'porcento'; n: number };
+/** Quanto vale em centavos: em %, sobre a base. */
+export const emReais = (v: ValorOuTaxa, base: number) => (v.modo === 'reais' ? v.n : Math.round((base * v.n) / 10_000));
+/**
+ * Acréscimo digitado em reais ou em % de uma base (IOF, juros). `n` são centavos, ou centésimos de ponto percentual
+ * (350 = 3,50%). Trocar entre R$ e % mantém o mesmo valor em reais.
+ */
+export function CampoValorOuTaxa({ rotulo, valor, mudar, base, dica }: { rotulo: string; valor: ValorOuTaxa; mudar: (v: ValorOuTaxa) => void; base: number; dica?: ReactNode }) {
+  const porcento = valor.modo === 'porcento', calculado = emReais(valor, base);
+  const noFim = (c: HTMLInputElement) => { if (c.selectionStart === c.selectionEnd && c.selectionEnd !== c.value.length) c.setSelectionRange(c.value.length, c.value.length); };
+  const trocar = (modo: ValorOuTaxa['modo']) => {
+    if (modo === valor.modo) return;
+    mudar(modo === 'reais' ? { modo, n: calculado } : { modo, n: base > 0 ? Math.min(99_999, Math.round((valor.n * 10_000) / base)) : 0 });
+  };
+  return (
+    <Campo rotulo={rotulo} dica={porcento && valor.n > 0 ? <>{`= ${reais(calculado)}`}{dica && <>. {dica}</>}</> : dica}>
+      {(id) => <span className={caixa}>
+        {!porcento && <span className="text-fraco">R$</span>}
+        <input id={id} inputMode="numeric" autoComplete="off" value={(valor.n / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2 })} onFocus={(e) => { const c = e.currentTarget; requestAnimationFrame(() => noFim(c)); }} onSelect={(e) => noFim(e.currentTarget)}
+          onChange={(e) => mudar({ ...valor, n: Number(e.target.value.replace(/\D/g, '').replace(/^0+/, '').slice(0, porcento ? 5 : 12)) })} className="num min-w-0 flex-1 bg-transparent py-2 text-base outline-none" />
+        {porcento && <span className="text-fraco">%</span>}
+        <span role="radiogroup" aria-label={`${rotulo} em reais ou em porcentagem`} className="-mr-1.5 flex shrink-0 gap-0.5 rounded-full bg-papel p-0.5 ring-1 ring-linha">
+          {(['reais', 'porcento'] as const).map((m) => <button key={m} type="button" role="radio" aria-checked={valor.modo === m} aria-label={m === 'reais' ? 'Em reais' : 'Em porcentagem'} onClick={() => trocar(m)} className="min-h-7 min-w-9 rounded-full px-2 text-[13px] font-semibold text-fraco transition-colors aria-checked:bg-azul-leve aria-checked:text-azul-forte">{m === 'reais' ? 'R$' : '%'}</button>)}
+        </span>
+      </span>}
     </Campo>
   );
 }

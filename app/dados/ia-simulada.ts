@@ -14,9 +14,19 @@ export function iaSimulada(mensagens: MensagemIa[], hoje: string): MensagemIa {
   const i = mensagens.findLastIndex((m) => m.role === 'user'), pedido = mensagens[i]?.content ?? '', p = plano(pedido), depois = mensagens.slice(i + 1), ultima = depois.findLast((m) => m.role === 'tool'), mes = hoje.slice(0, 7), de = `${mes}-01`, ate = `${mes}-31`.replace(/(02)-31$/, '$1-28').replace(/(04|06|09|11)-31$/, '$1-30');
   const chamou = depois.flatMap((m) => m.tool_calls ?? []).map((c) => c.function.name), valor = valorDe(p);
   const cat = /categoria ([\p{L}]+)/u.exec(pedido), sub = /subcategoria ([\p{L}]+)/u.exec(pedido);
+  // Na edição de um lançamento, o que a pessoa conta vai direto para ele: valor, categoria ou observação.
+  const sistema = mensagens.find((m) => m.role === 'system')?.content ?? '', sobre = sistema.includes('Esta conversa é sobre um lançamento só');
+  if (sobre && !ultima) {
+    const c = CATEGORIAS.find(([r]) => r.test(p)), obs = /Observações: (.*)\.\nA pessoa/.exec(sistema)?.[1];
+    return chamar('alterar_lancamentos', { refs: ['#1'], mudancas: valor > 0 ? { valor } : c ? { categoria: c[1] } : { observacoes: [obs, pedido.trim()].filter(Boolean).join('. ') } });
+  }
   if (ultima) {
     const t = ultima.content ?? '';
     if (t.startsWith('Erro:')) return dizer(`Não consegui. ${t.slice(6)}`);
+    if (sobre) {
+      const m = (JSON.parse(depois.findLast((x) => x.tool_calls)?.tool_calls?.[0]?.function.arguments ?? '{}') as { mudancas?: Record<string, unknown> }).mudancas ?? {};
+      return dizer(m['valor'] ? 'Pronto, mudei o valor.' : m['categoria'] ? `Pronto, agora está em ${String(m['categoria'])}.` : 'Anotei nas observações. Quer mudar a categoria também?\n[opções: Mercado | Restaurante e lanche | Deixar como está]');
+    }
     if (t.startsWith('Feito:') && cat && sub && chamou.length === 1) return chamar('gerenciar_categorias', { acao: 'criar', nome: sub[1], dentro_de: cat[1] });
     if (t.startsWith('Feito:')) return dizer('Pronto. Se algo saiu errado, dá para desfazer logo acima.');
     if (t.includes('recusou')) return dizer('Tudo bem, não mudei nada.');

@@ -76,12 +76,13 @@ export function Selo({ nome, cor, icone, className = 'size-9', quadrado, bandeir
 }
 
 export type ItemMenu = { nome: string; icone?: NomeIcone; acao: () => void; perigo?: boolean; marcado?: boolean } | 'linha' | false | null | undefined;
-export function Menu({ itens, children, lado = 'end' }: { itens: ItemMenu[]; children: ReactNode; lado?: 'start' | 'end' }) {
+export function Menu({ itens, children, lado = 'end', titulo }: { itens: ItemMenu[]; children: ReactNode; lado?: 'start' | 'end'; /** Pergunta no topo do menu. */ titulo?: string }) {
   return (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>{children}</DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content align={lado} sideOffset={6} collisionPadding={10} className="z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-52 origin-(--radix-dropdown-menu-content-transform-origin) animate-brotar overflow-y-auto rounded-2xl border border-linha bg-papel p-1.5 shadow-xl">
+          {titulo && <DropdownMenu.Label className="px-3 pt-1.5 pb-1 text-[13px] font-medium text-fraco">{titulo}</DropdownMenu.Label>}
           {itens.map((i, n) => !i ? null : i === 'linha' ? <DropdownMenu.Separator key={n} className="mx-2 my-1.5 h-px bg-linha" /> : (
             <DropdownMenu.Item key={n} onSelect={i.acao} className={cx('flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 outline-none select-none data-highlighted:bg-manso md:min-h-9.5', i.perigo && 'text-vermelho')}>
               {i.icone && <Icone nome={i.icone} className={cx('size-5', !i.perigo && 'text-fraco')} />}<span className="flex-1">{i.nome}</span>{i.marcado && <Icone nome="check" className="size-5 text-azul-forte" />}
